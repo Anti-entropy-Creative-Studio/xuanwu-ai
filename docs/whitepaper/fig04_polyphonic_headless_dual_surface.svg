@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 450" width="880" height="450" style="max-width:100%;height:auto;display:block;">
+
+  <defs>
+    <style>
+      .svg-bg { fill: #FAF7F0; stroke: #D8CFC0; stroke-width: 1.5; }
+      .panel { fill: #FFFFFF; stroke: #D4C9B8; stroke-width: 1.2; }
+      .panel-soft { fill: #F3EDE2; stroke: #D4C9B8; stroke-width: 1.2; }
+      .panel-green { fill: #ECF4EE; stroke: #2A6B49; stroke-width: 1.5; }
+      .panel-slate { fill: #EDF2F7; stroke: #2E4D6B; stroke-width: 1.5; }
+      .panel-bronze { fill: #F7EFE4; stroke: #8C5A2B; stroke-width: 1.5; }
+      .panel-rust { fill: #F9ECEA; stroke: #A63A2B; stroke-width: 1.5; }
+      .panel-dark { fill: #26221E; stroke: #26221E; stroke-width: 1.2; }
+      .t-hdr { font-family: 'Noto Serif CJK SC', 'Noto Sans CJK SC', serif; font-size: 17px; font-weight: 700; fill: #1F1D1A; }
+      .t-sub { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12.5px; font-weight: 400; fill: #5C554B; }
+      .t-box-b { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 13.5px; font-weight: 700; fill: #1F1D1A; }
+      .t-box { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12px; font-weight: 400; fill: #4A453E; }
+      .t-mono { font-family: 'Noto Sans Mono CJK SC', monospace; font-size: 11.5px; font-weight: 700; fill: #2E4D6B; }
+      .t-green { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12.5px; font-weight: 700; fill: #21573B; }
+      .t-bronze { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12.5px; font-weight: 700; fill: #73471E; }
+      .t-rust { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12.5px; font-weight: 700; fill: #912F22; }
+      .t-inv { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 13px; font-weight: 700; fill: #FAF7F0; }
+      .t-inv-s { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 11.5px; font-weight: 400; fill: #DFD7C8; }
+      .line-main { stroke: #5C5346; stroke-width: 1.6; fill: none; }
+      .line-bronze { stroke: #8C5A2B; stroke-width: 1.8; fill: none; }
+      .line-green { stroke: #2A6B49; stroke-width: 1.8; fill: none; }
+      .line-rust { stroke: #A63A2B; stroke-width: 1.8; stroke-dasharray: 5,4; fill: none; }
+      .line-slate { stroke: #2E4D6B; stroke-width: 1.6; fill: none; }
+    </style>
+    <marker id="arr-main" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#5C5346"/>
+    </marker>
+    <marker id="arr-bronze" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#8C5A2B"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2A6B49"/>
+    </marker>
+    <marker id="arr-rust" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#A63A2B"/>
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2E4D6B"/>
+    </marker>
+  </defs>
+
+  <rect x="4" y="4" width="872" height="442" rx="12" class="svg-bg"/>
+  <text x="28" y="36" class="t-hdr">图 4 · 复调空间架构：零写锁只读账本与无头状态树（Headless IR）双端同源投射</text>
+  <text x="28" y="56" class="t-sub">骨架与表面彻底解耦，将同一棵多声部认知状态树诚实编译为原生液态玻璃桌面控制台与飞书 Schema 2.0 交互卡片</text>
+
+  <rect x="28" y="82" width="232" height="270" rx="10" class="panel-slate"/>
+  <text x="44" y="108" class="t-box-b">本地真实账本层（零写锁）</text>
+  <text x="44" y="130" class="t-mono">?mode=ro&amp;immutable=1</text>
+
+  <rect x="44" y="144" width="200" height="44" rx="6" class="panel"/>
+  <text x="56" y="164" class="t-box-b">多作用域只读账本分片</text>
+  <text x="56" y="180" class="t-box">30 万+ 级生产事件压测零抢锁</text>
+
+  <rect x="44" y="198" width="200" height="44" rx="6" class="panel"/>
+  <text x="56" y="218" class="t-box-b">个人记忆仓与 MEMORY.md</text>
+  <text x="56" y="234" class="t-box">多维长期记忆 + 原子用户回写</text>
+
+  <rect x="44" y="252" width="200" height="44" rx="6" class="panel"/>
+  <text x="56" y="272" class="t-box-b">亚毫秒级增量游标监听</text>
+  <text x="56" y="288" class="t-box">极轻轮询探测 · 零数据库写阻塞</text>
+
+  <text x="44" y="328" class="t-green">磁盘分片 vs 界面视图 1:1 强对账</text>
+
+  <path d="M 260 217 L 288 217" class="line-slate" marker-end="url(#arr-slate)"/>
+
+  <rect x="292" y="82" width="244" height="270" rx="10" class="panel-bronze"/>
+  <text x="308" y="108" class="t-bronze">无头复调状态树（Headless IR）</text>
+  <text x="308" y="129" class="t-box">跨平台统一认知视图中间表示</text>
+
+  <rect x="308" y="144" width="212" height="62" rx="6" class="panel"/>
+  <text x="320" y="166" class="t-box-b">主声部（Primary Voices）</text>
+  <text x="320" y="186" class="t-box">当前对话焦点、即时决策槽与</text>
+  <text x="320" y="201" class="t-box">唯一主动作意图（色彩严格配给）</text>
+
+  <rect x="308" y="216" width="212" height="72" rx="6" class="panel"/>
+  <text x="320" y="238" class="t-box-b">次声部（Secondary Voices）</text>
+  <text x="320" y="258" class="t-box">任务演化谱系、周期观察轨迹、</text>
+  <text x="320" y="276" class="t-box">长期记忆切面与双评分归因证据</text>
+
+  <text x="308" y="316" class="t-box">· 业务逻辑零耦合样式与平台标签</text>
+  <text x="308" y="336" class="t-box">· 多声部分层呈现，拒绝流水账压扁</text>
+
+  <path d="M 536 155 L 568 155" class="line-bronze" marker-end="url(#arr-bronze)"/>
+  <path d="M 536 280 L 568 280" class="line-green" marker-end="url(#arr-green)"/>
+
+  <rect x="572" y="82" width="280" height="128" rx="10" class="panel"/>
+  <text x="588" y="106" class="t-box-b">表面 A：原生液态玻璃桌面端</text>
+  <text x="588" y="128" class="t-box">· 毛玻璃仅限顶栏/导航，内容卡纯不透明</text>
+  <text x="588" y="148" class="t-box">· 多声部并行工作区 + 结构化层次阴影</text>
+  <text x="588" y="168" class="t-box">· 内置流式环境声场与高对比度排版</text>
+  <text x="588" y="188" class="t-green">· 窗口隐藏时自动休眠至 0% 渲染功耗</text>
+
+  <rect x="572" y="224" width="280" height="128" rx="10" class="panel"/>
+  <text x="588" y="248" class="t-box-b">表面 B：飞书 Schema 2.0 交互卡片</text>
+  <text x="588" y="270" class="t-box">· 主声部直出，次声部收进原生折叠面板</text>
+  <text x="588" y="290" class="t-box">· 材质诚实：绝不伪造模糊背景图充当玻璃</text>
+  <text x="588" y="310" class="t-box">· 单操作栏最多 1 个主色按钮，红仅限高危操作</text>
+  <text x="588" y="330" class="t-mono">· 双向动作回调归一化（对用户隐藏内部码）</text>
+
+  <rect x="28" y="368" width="824" height="56" rx="8" class="panel-green"/>
+  <text x="44" y="391" class="t-green">空间留白与人机工程一致性门禁</text>
+  <text x="44" y="411" class="t-box">高呼吸感活跃留白约束  |  全局视觉权重平衡与高对比度可读性保障  |  字重 &gt;= 400、最小字号硬下限保护</text>
+</svg>

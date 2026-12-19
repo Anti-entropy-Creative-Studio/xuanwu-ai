@@ -1,0 +1,28 @@
+# Xuanwu AI Personal Solo (.gitignore)
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store
+
+# Model weights & offline media (injected ONLY during installer build, never committed)
+*.gguf
+*.mp3
+*.ogg
+*.wav
+*.mp4
+!desktop/onboarding_assets/feishu_bot_setup.mp4
+
+# Installer outputs & local databases
+*.dmg
+*.exe
+*.msi
+*.bundle
+*.sqlite
+*.sqlite-*
+desktop/dist_bundles/
+desktop/src-tauri/target/
+portal/dist/*
+!portal/dist/xuanwu_portal_v3_8_personal_solo_apache2.html
+portal/_build_stage/
+portal/src/
+runtime/

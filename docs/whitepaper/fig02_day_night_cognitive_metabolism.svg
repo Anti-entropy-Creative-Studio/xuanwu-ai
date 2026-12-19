@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 490" width="880" height="490" style="max-width:100%;height:auto;display:block;">
+
+  <defs>
+    <style>
+      .svg-bg { fill: #FAF7F0; stroke: #D8CFC0; stroke-width: 1.5; }
+      .panel { fill: #FFFFFF; stroke: #D4C9B8; stroke-width: 1.2; }
+      .panel-soft { fill: #F3EDE2; stroke: #D4C9B8; stroke-width: 1.2; }
+      .panel-green { fill: #ECF4EE; stroke: #2A6B49; stroke-width: 1.5; }
+      .panel-slate { fill: #EDF2F7; stroke: #2E4D6B; stroke-width: 1.5; }
+      .panel-bronze { fill: #F7EFE4; stroke: #8C5A2B; stroke-width: 1.5; }
+      .panel-rust { fill: #F9ECEA; stroke: #A63A2B; stroke-width: 1.5; }
+      .panel-dark { fill: #26221E; stroke: #26221E; stroke-width: 1.2; }
+      .t-hdr { font-family: 'Noto Serif CJK SC', 'Noto Sans CJK SC', serif; font-size: 17px; font-weight: 700; fill: #1F1D1A; }
+      .t-sub { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12.5px; font-weight: 400; fill: #5C554B; }
+      .t-box-b { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 13.5px; font-weight: 700; fill: #1F1D1A; }
+      .t-box { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12px; font-weight: 400; fill: #4A453E; }
+      .t-mono { font-family: 'Noto Sans Mono CJK SC', monospace; font-size: 11.5px; font-weight: 700; fill: #2E4D6B; }
+      .t-green { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12.5px; font-weight: 700; fill: #21573B; }
+      .t-bronze { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12.5px; font-weight: 700; fill: #73471E; }
+      .t-rust { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12.5px; font-weight: 700; fill: #912F22; }
+      .t-inv { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 13px; font-weight: 700; fill: #FAF7F0; }
+      .t-inv-s { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 11.5px; font-weight: 400; fill: #DFD7C8; }
+      .line-main { stroke: #5C5346; stroke-width: 1.6; fill: none; }
+      .line-bronze { stroke: #8C5A2B; stroke-width: 1.8; fill: none; }
+      .line-green { stroke: #2A6B49; stroke-width: 1.8; fill: none; }
+      .line-rust { stroke: #A63A2B; stroke-width: 1.8; stroke-dasharray: 5,4; fill: none; }
+      .line-slate { stroke: #2E4D6B; stroke-width: 1.6; fill: none; }
+    </style>
+    <marker id="arr-main" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#5C5346"/>
+    </marker>
+    <marker id="arr-bronze" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#8C5A2B"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2A6B49"/>
+    </marker>
+    <marker id="arr-rust" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#A63A2B"/>
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2E4D6B"/>
+    </marker>
+  </defs>
+
+  <rect x="4" y="4" width="872" height="482" rx="12" class="svg-bg"/>
+  <text x="28" y="36" class="t-hdr">图 2 · 昼夜认知代谢：F0 双评分负反馈闭环、浮生梦与“沉默的石头”</text>
+  <text x="28" y="56" class="t-sub">白昼轻装响应并审计摘要消费效用，夜间静默窗逆向消化全天轨迹，在不改动系统前缀字节的前提下实现长期进化</text>
+
+  <rect x="28" y="74" width="402" height="392" rx="10" class="panel"/>
+  <rect x="28" y="74" width="402" height="36" rx="10" class="panel-bronze"/>
+  <text x="44" y="97" class="t-bronze">白昼代谢（活跃交互期）· 轻装快跑与双评分审计</text>
+
+  <rect x="46" y="124" width="366" height="60" rx="7" class="panel-soft"/>
+  <text x="60" y="147" class="t-box-b">1. 低延迟交互 + 影子采样 + 静默自然归档</text>
+  <text x="60" y="168" class="t-box">话题静默超时后自动归档（严守归档不等于任务成功）</text>
+
+  <path d="M 229 184 L 229 204" class="line-bronze" marker-end="url(#arr-bronze)"/>
+
+  <rect x="46" y="208" width="366" height="64" rx="7" class="panel-slate"/>
+  <text x="60" y="231" class="t-box-b">2. F0 衍生摘要总线（显式有损防伪标识）</text>
+  <text x="60" y="253" class="t-mono">标注“衍生品非客观事实” · 强绑定 L1 原文哈希</text>
+
+  <path d="M 229 272 L 229 292" class="line-slate" marker-end="url(#arr-slate)"/>
+
+  <rect x="46" y="296" width="366" height="72" rx="7" class="panel-green"/>
+  <text x="60" y="319" class="t-green">3. 双评分效用闭环（PreScore × PostScore）</text>
+  <text x="60" y="340" class="t-box">生成侧先验置信度 × 消费侧真实采纳归因 → 高质量样本</text>
+  <text x="60" y="358" class="t-box">达标统计显著性门槛后驱动路由校准曲线更新</text>
+
+  <rect x="46" y="382" width="366" height="68" rx="7" class="panel-rust"/>
+  <text x="60" y="405" class="t-rust">人类负反馈熔断器（口头纠偏直穿原生账本）</text>
+  <text x="60" y="426" class="t-box">识别用户否定意图时当轮自动绕过 F0 摘要，直读 L1 原话</text>
+  <text x="60" y="443" class="t-box">当轮结束自动复位，彻底阻断有损摘要“传话失真”循环</text>
+
+  <path d="M 430 240 L 456 240" class="line-bronze" marker-end="url(#arr-bronze)"/>
+
+  <rect x="460" y="74" width="392" height="392" rx="10" class="panel"/>
+  <rect x="460" y="74" width="392" height="36" rx="10" class="panel-dark"/>
+  <text x="476" y="97" class="t-inv">夜间代谢（凌晨静默窗）· 浮生梦与沉默的石头</text>
+
+  <rect x="478" y="124" width="356" height="60" rx="7" class="panel-soft"/>
+  <text x="492" y="147" class="t-box-b">浮生梦（单槽位互斥保护下切入深度反思）</text>
+  <text x="492" y="168" class="t-box">逆向重放全天任务轨迹、跨话题脉络与个体作息节律</text>
+
+  <path d="M 656 184 L 656 204" class="line-main" marker-end="url(#arr-main)"/>
+
+  <rect x="478" y="208" width="356" height="156" rx="8" class="panel-green"/>
+  <text x="492" y="230" class="t-green">三块“沉默的石头”（零前缀漂移隔夜先验 · 0 B 改动）</text>
+
+  <rect x="492" y="240" width="328" height="34" rx="5" class="panel"/>
+  <text x="504" y="262" class="t-box"><tspan font-weight="700">先验一：</tspan>记忆抽屉路由向量先验（离线预计算权重）</text>
+
+  <rect x="492" y="280" width="328" height="34" rx="5" class="panel"/>
+  <text x="504" y="302" class="t-box"><tspan font-weight="700">先验二：</tspan>任务复杂度与历史依赖置信度校准参数</text>
+
+  <rect x="492" y="320" width="328" height="34" rx="5" class="panel"/>
+  <text x="504" y="342" class="t-box"><tspan font-weight="700">先验三：</tspan>领域习惯术语沉淀与受控候选规则（审计晋升）</text>
+
+  <path d="M 656 364 L 656 382" class="line-green" marker-end="url(#arr-green)"/>
+
+  <rect x="478" y="386" width="356" height="64" rx="7" class="panel-bronze"/>
+  <text x="492" y="409" class="t-bronze">诚实镜像外化：晨间话题回顾卡 × 暖纸风周报</text>
+  <text x="492" y="431" class="t-box">跨上下文脉络晨间唤醒 + 零说教非评判周报（未竟项跨周延续）</text>
+</svg>

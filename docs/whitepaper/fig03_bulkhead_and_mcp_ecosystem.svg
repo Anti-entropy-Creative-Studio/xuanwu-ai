@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 450" width="880" height="450" style="max-width:100%;height:auto;display:block;">
+
+  <defs>
+    <style>
+      .svg-bg { fill: #FAF7F0; stroke: #D8CFC0; stroke-width: 1.5; }
+      .panel { fill: #FFFFFF; stroke: #D4C9B8; stroke-width: 1.2; }
+      .panel-soft { fill: #F3EDE2; stroke: #D4C9B8; stroke-width: 1.2; }
+      .panel-green { fill: #ECF4EE; stroke: #2A6B49; stroke-width: 1.5; }
+      .panel-slate { fill: #EDF2F7; stroke: #2E4D6B; stroke-width: 1.5; }
+      .panel-bronze { fill: #F7EFE4; stroke: #8C5A2B; stroke-width: 1.5; }
+      .panel-rust { fill: #F9ECEA; stroke: #A63A2B; stroke-width: 1.5; }
+      .panel-dark { fill: #26221E; stroke: #26221E; stroke-width: 1.2; }
+      .t-hdr { font-family: 'Noto Serif CJK SC', 'Noto Sans CJK SC', serif; font-size: 17px; font-weight: 700; fill: #1F1D1A; }
+      .t-sub { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12.5px; font-weight: 400; fill: #5C554B; }
+      .t-box-b { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 13.5px; font-weight: 700; fill: #1F1D1A; }
+      .t-box { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12px; font-weight: 400; fill: #4A453E; }
+      .t-mono { font-family: 'Noto Sans Mono CJK SC', monospace; font-size: 11.5px; font-weight: 700; fill: #2E4D6B; }
+      .t-green { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12.5px; font-weight: 700; fill: #21573B; }
+      .t-bronze { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12.5px; font-weight: 700; fill: #73471E; }
+      .t-rust { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12.5px; font-weight: 700; fill: #912F22; }
+      .t-inv { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 13px; font-weight: 700; fill: #FAF7F0; }
+      .t-inv-s { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 11.5px; font-weight: 400; fill: #DFD7C8; }
+      .line-main { stroke: #5C5346; stroke-width: 1.6; fill: none; }
+      .line-bronze { stroke: #8C5A2B; stroke-width: 1.8; fill: none; }
+      .line-green { stroke: #2A6B49; stroke-width: 1.8; fill: none; }
+      .line-rust { stroke: #A63A2B; stroke-width: 1.8; stroke-dasharray: 5,4; fill: none; }
+      .line-slate { stroke: #2E4D6B; stroke-width: 1.6; fill: none; }
+    </style>
+    <marker id="arr-main" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#5C5346"/>
+    </marker>
+    <marker id="arr-bronze" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#8C5A2B"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2A6B49"/>
+    </marker>
+    <marker id="arr-rust" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#A63A2B"/>
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2E4D6B"/>
+    </marker>
+  </defs>
+
+  <rect x="4" y="4" width="872" height="442" rx="12" class="svg-bg"/>
+  <text x="28" y="36" class="t-hdr">图 3 · 内核防爆故障隔离舱、异构辅助通道与 XUANWU_MCP_SPEC_V1 准入体系</text>
+  <text x="28" y="56" class="t-sub">以双向准入契约替代黑盒兜底，通过进程组隔离、异构降级取回与 1:1 血缘黑匣子回执守住宿主零连环死锁底线</text>
+
+  <rect x="28" y="78" width="248" height="344" rx="10" class="panel"/>
+  <rect x="28" y="78" width="248" height="36" rx="10" class="panel-slate"/>
+  <text x="44" y="101" class="t-mono">玄武 MCP 准入三件套</text>
+
+  <rect x="44" y="128" width="216" height="76" rx="7" class="panel-soft"/>
+  <text x="56" y="151" class="t-box-b">1. AI 可读契约 SKILL.md</text>
+  <text x="56" y="172" class="t-box">声明记忆、工作空间与</text>
+  <text x="56" y="191" class="t-box">编译层的三域交集准入契约</text>
+
+  <rect x="44" y="218" width="216" height="76" rx="7" class="panel-soft"/>
+  <text x="56" y="241" class="t-box-b">2. 标准协议薄基类</text>
+  <text x="56" y="262" class="t-box">统一超时预算、幂等句柄与</text>
+  <text x="56" y="281" class="t-box">只读权限边界，零胶水侵入</text>
+
+  <rect x="44" y="308" width="216" height="96" rx="7" class="panel-green"/>
+  <text x="56" y="331" class="t-green">3. xuanwu mcp doctor 体检</text>
+  <text x="56" y="352" class="t-box">挂载前静态校验参数规约、</text>
+  <text x="56" y="371" class="t-box">副作用级别与握手存活，不</text>
+  <text x="56" y="390" class="t-box">合规插件拒绝进入运行态</text>
+
+  <path d="M 276 250 L 304 250" class="line-slate" marker-end="url(#arr-slate)"/>
+
+  <rect x="308" y="78" width="272" height="344" rx="10" class="panel"/>
+  <rect x="308" y="78" width="272" height="36" rx="10" class="panel-dark"/>
+  <text x="324" y="101" class="t-inv">独立进程组防爆隔离舱</text>
+
+  <rect x="324" y="128" width="240" height="76" rx="7" class="panel-green"/>
+  <text x="336" y="151" class="t-green">受控沙盒执行（正常态）</text>
+  <text x="336" y="172" class="t-box">独立子进程组运行第三方插件</text>
+  <text x="336" y="191" class="t-box">与重型解析，零阻塞主事件环</text>
+
+  <rect x="324" y="218" width="240" height="86" rx="7" class="panel-bronze"/>
+  <text x="336" y="241" class="t-bronze">异构辅助通道主动接管</text>
+  <text x="336" y="262" class="t-box">富解析失败 → 标准库裸流切片</text>
+  <text x="336" y="281" class="t-box">向量离线 → 本地 FTS5/BM25 召回</text>
+  <text x="336" y="298" class="t-box">无副作用只读抖动 → 静默自愈重试</text>
+
+  <rect x="324" y="318" width="240" height="86" rx="7" class="panel-rust"/>
+  <text x="336" y="341" class="t-rust">超时/死锁强杀前黑匣子刷盘</text>
+  <text x="336" y="362" class="t-box">先原子落盘故障回执与旧纪元</text>
+  <text x="336" y="381" class="t-box">吊销，再整组回收防僵尸回调</text>
+
+  <path d="M 580 166 L 608 166" class="line-green" marker-end="url(#arr-green)"/>
+  <path d="M 580 260 L 608 260" class="line-bronze" marker-end="url(#arr-bronze)"/>
+  <path d="M 580 360 L 608 360" class="line-rust" marker-end="url(#arr-rust)"/>
+
+  <rect x="612" y="78" width="240" height="344" rx="10" class="panel"/>
+  <rect x="612" y="78" width="240" height="36" rx="10" class="panel-bronze"/>
+  <text x="628" y="101" class="t-bronze">宿主稳态与 1:1 血缘账本</text>
+
+  <rect x="628" y="128" width="208" height="156" rx="7" class="panel-soft"/>
+  <text x="640" y="152" class="t-box-b">宿主主内核长周期稳态</text>
+  <text x="640" y="176" class="t-box">· 宿主主进程零级联崩溃</text>
+  <text x="640" y="198" class="t-box">· 底层 SQLite 零连环写锁</text>
+  <text x="640" y="220" class="t-box">· 推理引擎零非预期换模抖动</text>
+  <text x="640" y="242" class="t-box">· 身份签名卡片安全一键重试</text>
+  <text x="640" y="264" class="t-green">生产压测任务闭环率 &gt; 99%</text>
+
+  <rect x="628" y="298" width="208" height="106" rx="7" class="panel-slate"/>
+  <text x="640" y="321" class="t-box-b">O(1) 血缘召回排障单</text>
+  <text x="640" y="343" class="t-box">消息 ↔ 工具调用 ↔ Token 消耗</text>
+  <text x="640" y="363" class="t-box">双向 1:1 精确映射，支持一键</text>
+  <text x="640" y="383" class="t-box">导出脱敏排障单交由 AI 诊断</text>
+</svg>

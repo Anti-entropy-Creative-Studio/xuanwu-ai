@@ -1,0 +1,190 @@
+{
+  "schema": "XCSOA_R03_DYNAMIC_PROMPT_FACET_MANIFEST_V2",
+  "version": "1.0.20-v1044-4-harness-ctx-routing",
+  "design_principle": "SystemPrompt(t) = Compile(ComponentSignals(M03, L1/L2, F0/PostScore, Workspace), HarnessFrame(ExecutionLoop, Plan, Drawers), PrevLLMDecision(next_call, pin_for_next, last_tool_receipt))",
+  "zero_sha256_lock_policy": "Prompts are declarative runtime cognitive assets loaded via atomic UTF-8 file read + structural YAML frontmatter validation. Hardcoded SHA-256 byte-locks on prompt text or gate scripts are strictly forbidden (R02 §36).",
+  "token_budgets": {
+    "p2p_trivial_short_turn_max_tokens": 480,
+    "foreground_standard_turn_max_tokens": 1350,
+    "foreground_complex_map_turn_max_tokens": 1850,
+    "background_single_purpose_max_tokens": 420
+  },
+  "facets": [
+    {
+      "file": "00_core_persona_and_output_v2.md",
+      "id": "core_persona_and_output_v2",
+      "mode_scope": [
+        "FOREGROUND_TURN"
+      ],
+      "predicate": "always"
+    },
+    {
+      "file": "01_probe_intent_hr01_v2.md",
+      "id": "probe_intent_hr01_v2",
+      "mode_scope": [
+        "INTENT_PROBE"
+      ],
+      "predicate": "call_mode == 'INTENT_PROBE'"
+    },
+    {
+      "file": "02_routing_and_escalation_v2.md",
+      "id": "routing_and_escalation_v2",
+      "mode_scope": [
+        "FOREGROUND_TURN"
+      ],
+      "predicate": "model_role == 'FAST' and (stage2_complexity != 'TRIVIAL' or turn_index >= 1)"
+    },
+    {
+      "file": "03_calling_desk_and_multiturn_v2.md",
+      "id": "calling_desk_and_multiturn_v2",
+      "mode_scope": [
+        "FOREGROUND_TURN"
+      ],
+      "predicate": "turn_index >= 1 or stage2_estimated_turns >= 2 or has_work_memory or has_accepted_next_call"
+    },
+    {
+      "file": "04_map_hosting_and_replan_v2.md",
+      "id": "map_hosting_and_replan_v2",
+      "mode_scope": [
+        "FOREGROUND_TURN"
+      ],
+      "predicate": "recommended_mode == 'MAP_CHUNKS' or active_plan_mode == 'MAP' or prev_decision_kind == 'plan_map' or max_mounted_doc_chunks >= 2"
+    },
+    {
+      "file": "05_continuity_and_correction_v2.md",
+      "id": "continuity_and_correction_v2",
+      "mode_scope": [
+        "FOREGROUND_TURN"
+      ],
+      "predicate": "has_continuity_supplement or has_quoted_message or bypass_f0"
+    },
+    {
+      "file": "06_group_topic_work_handoff_v2.md",
+      "id": "group_topic_work_handoff_v2",
+      "mode_scope": [
+        "FOREGROUND_TURN"
+      ],
+      "predicate": "conversation_type == 'group' or related_work_count > 0"
+    },
+    {
+      "file": "07_doc_progressive_reading_v2.md",
+      "id": "doc_progressive_reading_v2",
+      "mode_scope": [
+        "FOREGROUND_TURN"
+      ],
+      "predicate": "has_non_image_attachments or quoted_non_image_att_count > 0 or recalled_archive_att_count > 0 or 'DOC_READER' in unlocked_drawers or mounted_doc_count > 0"
+    },
+    {
+      "file": "08_action_cards_and_side_effects_v2.md",
+      "id": "action_cards_and_side_effects_v2",
+      "mode_scope": [
+        "FOREGROUND_TURN"
+      ],
+      "predicate": "has_task_interaction_context or card_affordance_active or prev_tool == 'card.propose'"
+    },
+    {
+      "file": "09_tutor_and_eval_redlines_v2.md",
+      "id": "tutor_and_eval_redlines_v2",
+      "mode_scope": [
+        "FOREGROUND_TURN"
+      ],
+      "predicate": "'TUTOR' in unlocked_drawers or tutor_or_eval_or_hw_cue"
+    },
+    {
+      "file": "10_sandbox_and_office_delivery_v2.md",
+      "id": "sandbox_and_office_delivery_v2",
+      "mode_scope": [
+        "FOREGROUND_TURN"
+      ],
+      "predicate": "'PYTHON_SANDBOX' in unlocked_drawers or 'OFFICE_EXPORT' in unlocked_drawers"
+    },
+    {
+      "file": "11_public_web_taint_guard_v2.md",
+      "id": "public_web_taint_guard_v2",
+      "mode_scope": [
+        "FOREGROUND_TURN"
+      ],
+      "predicate": "public_web_snapshot_count > 0"
+    },
+    {
+      "file": "12_bg_f0_prescore_consolidation_v2.md",
+      "id": "bg_f0_prescore_consolidation_v2",
+      "mode_scope": [
+        "BG_F0_MICRO",
+        "BG_F0_MULTIFACET"
+      ],
+      "predicate": "call_mode in ('BG_F0_MICRO', 'BG_F0_MULTIFACET')"
+    },
+    {
+      "file": "13_referee_semantic_checkpoint_and_handoff_v2.md",
+      "id": "referee_semantic_checkpoint_and_handoff_v2",
+      "mode_scope": [
+        "SEMANTIC_CHECKPOINT",
+        "HANDOFF_COMPACT"
+      ],
+      "predicate": "call_mode in ('SEMANTIC_CHECKPOINT', 'HANDOFF_COMPACT')"
+    },
+    {
+      "file": "14_studio_glossary_v2.md",
+      "id": "studio_glossary_v2",
+      "mode_scope": [
+        "FOREGROUND_TURN"
+      ],
+      "predicate": "matched_approved_studio_glossary_terms"
+    },
+    {
+      "file": "15_l3_lineage_and_passgate_v2.md",
+      "id": "l3_lineage_and_passgate_v2",
+      "mode_scope": [
+        "FOREGROUND_TURN"
+      ],
+      "plane": "tail_delta_only",
+      "predicate": "l3_obligation_active == True (tail_delta_prompt only; messages[0] unchanged)"
+    },
+    {
+      "file": "16_l3_composable_state_machine_and_calendar_routes_v1.md",
+      "id": "l3_composable_state_machine_and_calendar_routes_v1",
+      "mode_scope": [
+        "DECLARATIVE_POLICY"
+      ],
+      "plane": "declarative_policy_and_tail_delta",
+      "predicate": "loaded on-demand by L3 composable_state_machine & calendar_sync_port (messages[0] unchanged)"
+    },
+    {
+      "file": "17_multi_perspective_growth_and_progress_reports_v1.md",
+      "id": "multi_perspective_growth_and_progress_reports_v1",
+      "mode_scope": [
+        "DECLARATIVE_POLICY"
+      ],
+      "plane": "declarative_policy_only",
+      "predicate": "loaded on-demand by GrowthAndProgressReportEngine (messages[0] unchanged)"
+    },
+    {
+      "file": "18_lineage_hinge_and_triage_complement_v1.md",
+      "id": "lineage_hinge_and_triage_complement_v1",
+      "mode_scope": [
+        "FOREGROUND_TURN"
+      ],
+      "plane": "tail_delta_only",
+      "predicate": "projected on-demand by AgentLoopInjectionStateMachine (step0_triage_fastpath_hinge | hinge_fold_and_deadlane_guide | lineage_spine_handoff_guide; messages[0] unchanged)"
+    },
+    {
+      "file": "19_agentloop_topic_shift_and_ctx_relock_v1.md",
+      "id": "agentloop_topic_shift_and_ctx_relock_v1",
+      "mode_scope": [
+        "FOREGROUND_TURN"
+      ],
+      "plane": "tail_delta_only",
+      "predicate": "projected on-demand by AgentLoopInjectionStateMachine (step0_topic_boundary_self_check; STEP_TAIL_EPHEMERAL; messages[0] unchanged)"
+    },
+    {
+      "file": "20_overnight_deep_ctx_summary_and_morning_lead_v1.md",
+      "id": "overnight_deep_ctx_summary_and_morning_lead_v1",
+      "mode_scope": [
+        "DECLARATIVE_POLICY"
+      ],
+      "plane": "declarative_policy_only",
+      "predicate": "loaded on-demand by 02:00 overnight DEEP 1-Work-N-CTX consolidator (messages[0] unchanged)"
+    }
+  ]
+}

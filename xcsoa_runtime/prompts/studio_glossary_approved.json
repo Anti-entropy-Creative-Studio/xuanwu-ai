@@ -1,0 +1,8 @@
+{
+  "schema": "XCSOA_R03_STUDIO_GLOSSARY_V1",
+  "version": "1.0.20-wo4",
+  "policy": "Approved studio terminology and domain jargon promoted via weekly human review. Loaded declaratively via atomic UTF-8 read with zero SHA-256 lock (R02 §36). Used both for lightweight Laya PreScore state anchoring and on-demand PromptFacetCompiler injection.",
+  "max_hits_per_turn": 5,
+  "max_prompt_chars": 360,
+  "terms": []
+}

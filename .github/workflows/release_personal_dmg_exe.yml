@@ -1,0 +1,187 @@
+name: Release Xuanwu AI Personal Solo (Hotpatch + macOS DMG + Windows EXE)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (e.g. 1.0.0)
+        required: true
+        default: "1.0.0"
+  push:
+    tags:
+      - "v*"
+      - "v*-personal-solo"
+
+permissions:
+  contents: write
+
+jobs:
+  contract-tests-and-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run 9/9 Zero-PII Personal Solo Contract Tests
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: python3 -B -m unittest discover -s tests -p "test_*.py" -v
+
+  publish-hotpatch-overlay:
+    needs: contract-tests-and-audit
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Package lightweight xuanwu_personal_hotpatch.zip & manifest (<40s)
+        id: hotpatch
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          IS_PRE="false"
+          if echo "$TAG" | grep -qiE "(beta|alpha|rc|canary)"; then
+            IS_PRE="true"
+          fi
+          echo "prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
+          python3 - <<'PY'
+          import hashlib, json, os, time, zipfile
+          from pathlib import Path
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          is_pre = any(k in tag.lower() for k in ("beta", "alpha", "rc", "canary"))
+          out_dir = Path("hotpatch_dist")
+          out_dir.mkdir(exist_ok=True)
+          zip_path = out_dir / "xuanwu_personal_hotpatch.zip"
+          html_src = Path("portal/dist/xuanwu_portal_v3_8_personal_solo_apache2.html")
+          assert html_src.is_file(), f"Missing {html_src}"
+
+          with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+              zf.write(html_src, "www/index.html")
+              for pkg in ("xcsoa_runtime", "xcsoa_m00", "xcsoa_m01", "xcsoa_ext_public_web_kb", "xcsoa_ext_state_triggers"):
+                  root = Path(pkg)
+                  if not root.is_dir():
+                      continue
+                  for f in sorted(root.rglob("*")):
+                      if f.is_file() and "__pycache__" not in f.parts and not f.name.endswith((".pyc", ".gguf")):
+                          zf.write(f, f.as_posix())
+              inner_manifest = {
+                  "tag_name": tag,
+                  "version": tag.lstrip("v"),
+                  "requires_shell_installer": False,
+                  "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+              }
+              zf.writestr("release_manifest.json", json.dumps(inner_manifest, ensure_ascii=False, indent=2) + "\n")
+
+          sha256 = hashlib.sha256(zip_path.read_bytes()).hexdigest()
+          manifest = {
+              "tag_name": tag,
+              "version": tag.lstrip("v"),
+              "channel": "canary" if is_pre else "stable",
+              "prerelease": is_pre,
+              "archive_name": "xuanwu_personal_hotpatch.zip",
+              "archive_bytes": zip_path.stat().st_size,
+              "archive_sha256": sha256,
+              "requires_shell_installer": False,
+              "min_shell_version": "1.0.0",
+              "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+          }
+          (out_dir / "xuanwu_release_manifest.json").write_text(
+              json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+          )
+          print(json.dumps(manifest, ensure_ascii=False, indent=2))
+          PY
+      - name: Attach hotpatch zip & manifest to GitHub Release immediately
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: ${{ steps.hotpatch.outputs.prerelease }}
+          generate_release_notes: true
+          files: |
+            hotpatch_dist/xuanwu_personal_hotpatch.zip
+            hotpatch_dist/xuanwu_release_manifest.json
+
+  build-macos-arm64-dmg:
+    needs: contract-tests-and-audit
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Verify real Retina 2K onboarding video (never overwrite with synthetic video)
+        run: |
+          test -s desktop/onboarding_assets/feishu_bot_setup.mp4
+          test -s desktop/onboarding_assets/onboarding_poster.png
+      - name: Stage portable Python 3.11 runtime with lark-oapi, truststore, websockets
+        run: |
+          mkdir -p _stage/python_runtime
+          curl -fsSL "https://github.com/astral-sh/python-build-standalone/releases/download/20251014/cpython-3.11.14+20251014-aarch64-apple-darwin-install_only.tar.gz" -o _stage/py.tar.gz
+          tar -xzf _stage/py.tar.gz -C _stage/python_runtime --strip-components=1
+          rm -f _stage/py.tar.gz
+          _stage/python_runtime/bin/python3 -m pip install --no-cache-dir lark-oapi truststore websockets
+      - name: Build macOS ARM64 DMG with real Retina 2K video and portable Python runtime
+        run: |
+          VERSION="${{ inputs.version || '1.0.0' }}"
+          python3 -B desktop/scripts/build_personal_desktop_app.py \
+            --portal-html portal/dist/xuanwu_portal_v3_8_personal_solo_apache2.html \
+            --onboarding-dir desktop/onboarding_assets \
+            --python-runtime-dir _stage/python_runtime \
+            --version "$VERSION"
+          shasum -a 256 desktop/dist_bundles/Xuanwu_AI_Personal_*.dmg > desktop/dist_bundles/SHA256SUMS_MACOS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xuanwu-personal-macos-arm64-dmg
+          path: |
+            desktop/dist_bundles/Xuanwu_AI_Personal_*.dmg
+            desktop/dist_bundles/SHA256SUMS_MACOS.txt
+
+  build-windows-x64-exe:
+    needs: contract-tests-and-audit
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Tauri CLI v2 (prebuilt binary)
+        run: npm install -g @tauri-apps/cli@2
+      - name: Build Windows NSIS All-in-One Installer (.exe) with real Retina 2K video
+        shell: pwsh
+        run: |
+          $Ver = "${{ inputs.version || '1.0.0' }}"
+          ./packaging/windows_nsis/build_windows_all_in_one.ps1 -Version $Ver
+          Get-FileHash -Algorithm SHA256 desktop/dist_bundles/Xuanwu_AI_Personal_*_windows_x64_setup.exe | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path -Leaf $_.Path)" } | Set-Content -Encoding utf8 desktop/dist_bundles/SHA256SUMS_WINDOWS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xuanwu-personal-windows-x64-exe
+          path: |
+            desktop/dist_bundles/Xuanwu_AI_Personal_*_windows_x64_setup.exe
+            desktop/dist_bundles/SHA256SUMS_WINDOWS.txt
+
+  publish-github-release:
+    needs: [build-macos-arm64-dmg, build-windows-x64-exe]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+          merge-multiple: true
+      - name: Combine SHA256SUMS and stage English whitepaper filename
+        run: |
+          cat release_assets/SHA256SUMS_MACOS.txt release_assets/SHA256SUMS_WINDOWS.txt > release_assets/SHA256SUMS
+          cp "docs/whitepaper/玄武_AI_技术白皮书_公开脱敏版_v1.1_final.pdf" "release_assets/Xuanwu_AI_Technical_Whitepaper_v1.1.pdf"
+          ls -lh release_assets/
+      - name: Publish full installers & whitepaper PDF to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release_assets/Xuanwu_AI_Personal_*_macos_arm64.dmg
+            release_assets/Xuanwu_AI_Personal_*_windows_x64_setup.exe
+            release_assets/SHA256SUMS
+            release_assets/Xuanwu_AI_Technical_Whitepaper_v1.1.pdf

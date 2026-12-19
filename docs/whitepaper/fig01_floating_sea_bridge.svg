@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 490" width="880" height="490" style="max-width:100%;height:auto;display:block;">
+
+  <defs>
+    <style>
+      .svg-bg { fill: #FAF7F0; stroke: #D8CFC0; stroke-width: 1.5; }
+      .panel { fill: #FFFFFF; stroke: #D4C9B8; stroke-width: 1.2; }
+      .panel-soft { fill: #F3EDE2; stroke: #D4C9B8; stroke-width: 1.2; }
+      .panel-green { fill: #ECF4EE; stroke: #2A6B49; stroke-width: 1.5; }
+      .panel-slate { fill: #EDF2F7; stroke: #2E4D6B; stroke-width: 1.5; }
+      .panel-bronze { fill: #F7EFE4; stroke: #8C5A2B; stroke-width: 1.5; }
+      .panel-rust { fill: #F9ECEA; stroke: #A63A2B; stroke-width: 1.5; }
+      .panel-dark { fill: #26221E; stroke: #26221E; stroke-width: 1.2; }
+      .t-hdr { font-family: 'Noto Serif CJK SC', 'Noto Sans CJK SC', serif; font-size: 17px; font-weight: 700; fill: #1F1D1A; }
+      .t-sub { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12.5px; font-weight: 400; fill: #5C554B; }
+      .t-box-b { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 13.5px; font-weight: 700; fill: #1F1D1A; }
+      .t-box { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12px; font-weight: 400; fill: #4A453E; }
+      .t-mono { font-family: 'Noto Sans Mono CJK SC', monospace; font-size: 11.5px; font-weight: 700; fill: #2E4D6B; }
+      .t-green { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12.5px; font-weight: 700; fill: #21573B; }
+      .t-bronze { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12.5px; font-weight: 700; fill: #73471E; }
+      .t-rust { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12.5px; font-weight: 700; fill: #912F22; }
+      .t-inv { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 13px; font-weight: 700; fill: #FAF7F0; }
+      .t-inv-s { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 11.5px; font-weight: 400; fill: #DFD7C8; }
+      .line-main { stroke: #5C5346; stroke-width: 1.6; fill: none; }
+      .line-bronze { stroke: #8C5A2B; stroke-width: 1.8; fill: none; }
+      .line-green { stroke: #2A6B49; stroke-width: 1.8; fill: none; }
+      .line-rust { stroke: #A63A2B; stroke-width: 1.8; stroke-dasharray: 5,4; fill: none; }
+      .line-slate { stroke: #2E4D6B; stroke-width: 1.6; fill: none; }
+    </style>
+    <marker id="arr-main" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#5C5346"/>
+    </marker>
+    <marker id="arr-bronze" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#8C5A2B"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2A6B49"/>
+    </marker>
+    <marker id="arr-rust" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#A63A2B"/>
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2E4D6B"/>
+    </marker>
+  </defs>
+
+  <rect x="4" y="4" width="872" height="482" rx="12" class="svg-bg"/>
+  <text x="28" y="36" class="t-hdr">图 1 · 浮海桥（Tessera）一维线性上下文编译与多阶渐进检索拓扑</text>
+  <text x="28" y="56" class="t-sub">将三维网状对话、附件与跨周期任务压入零前缀漂移的一维序列，兼顾本地单槽位 KV-Cache 高速复用与深层事实可追溯</text>
+
+  <rect x="28" y="74" width="196" height="62" rx="8" class="panel"/>
+  <text x="42" y="97" class="t-box-b">锚点一：L1 原生事实</text>
+  <text x="42" y="118" class="t-box">逐字消息账本 + 内容哈希直读</text>
+
+  <rect x="238" y="74" width="196" height="62" rx="8" class="panel"/>
+  <text x="252" y="97" class="t-box-b">锚点二：伴生语境桥</text>
+  <text x="252" y="118" class="t-box">附件前后对话意图 + 话题归属</text>
+
+  <rect x="448" y="74" width="196" height="62" rx="8" class="panel"/>
+  <text x="462" y="97" class="t-box-b">锚点三：精确版本谱系</text>
+  <text x="462" y="118" class="t-box">离散修订集合追踪 · 防分支串扰</text>
+
+  <rect x="658" y="74" width="194" height="62" rx="8" class="panel"/>
+  <text x="672" y="97" class="t-box-b">锚点四：L4 技能与 L5 自我</text>
+  <text x="672" y="118" class="t-box">跨周期连续性桥 + 多维长期记忆</text>
+
+  <path d="M 126 136 L 126 154 L 440 154" class="line-main"/>
+  <path d="M 336 136 L 336 154" class="line-main"/>
+  <path d="M 546 136 L 546 154" class="line-main"/>
+  <path d="M 755 136 L 755 154 L 440 154" class="line-main"/>
+  <path d="M 440 154 L 440 172" class="line-bronze" marker-end="url(#arr-bronze)"/>
+
+  <rect x="28" y="176" width="824" height="128" rx="10" class="panel-soft"/>
+  <text x="44" y="199" class="t-bronze">浮海桥 1D 严格线性槽位序列（自左向右单向因果生长，绝不回改左侧前缀字节）</text>
+
+  <rect x="44" y="210" width="466" height="82" rx="8" class="panel-green"/>
+  <text x="58" y="230" class="t-green">冻结静态前缀区（系统前缀漂移 == 0 B · 常驻高命中键值缓存区）</text>
+
+  <rect x="56" y="240" width="140" height="42" rx="6" class="panel"/>
+  <text x="68" y="259" class="t-box-b">前缀槽 A · 核心人格</text>
+  <text x="68" y="275" class="t-box">输出边界与检索契约</text>
+
+  <rect x="206" y="240" width="140" height="42" rx="6" class="panel"/>
+  <text x="218" y="259" class="t-box-b">前缀槽 B · 工具信封</text>
+  <text x="218" y="275" class="t-box">静态声明 · 零结构抖动</text>
+
+  <rect x="356" y="240" width="142" height="42" rx="6" class="panel"/>
+  <text x="368" y="259" class="t-box-b">前缀槽 C · 权限规约</text>
+  <text x="368" y="275" class="t-box">隔离边界与安全不变量</text>
+
+  <rect x="524" y="210" width="152" height="82" rx="8" class="panel-slate"/>
+  <text x="536" y="233" class="t-box-b">历史槽 · 只追加磁带</text>
+  <text x="536" y="253" class="t-box">活跃对话窗 + 高光脉络</text>
+  <text x="536" y="273" class="t-mono">Append-Only 序列</text>
+
+  <rect x="688" y="210" width="150" height="82" rx="8" class="panel-bronze"/>
+  <text x="700" y="233" class="t-box-b">尾部槽 · 动态挂载区</text>
+  <text x="700" y="253" class="t-box">当轮去重线索 + 瞬态路牌</text>
+  <text x="700" y="273" class="t-bronze">运行时召回唯一落点</text>
+
+  <path d="M 275 304 L 275 324" class="line-slate" marker-end="url(#arr-slate)"/>
+  <path d="M 695 304 L 695 324" class="line-green" marker-end="url(#arr-green)"/>
+
+  <rect x="28" y="328" width="504" height="138" rx="9" class="panel"/>
+  <text x="44" y="352" class="t-box-b">四阶渐进检索 × 正交记忆通道毫秒级丰度路由</text>
+  <text x="44" y="375" class="t-box">0 阶：直读活跃缓存 → 1 阶：F0 混合级联（本话题优先 / 跨话题语义与词法融合）</text>
+  <text x="44" y="397" class="t-box">2 阶：按回执锚点定点深钻切片 → 3 阶：用户否定纠偏时一步穿透回 L1 原生账本</text>
+  <rect x="44" y="412" width="472" height="38" rx="6" class="panel-soft"/>
+  <text x="56" y="436" class="t-bronze">防死磕护栏：充足即收敛 · 局部线索补齐 · 无效通道自动改道（零模型开销）</text>
+
+  <rect x="546" y="328" width="306" height="138" rx="9" class="panel"/>
+  <text x="562" y="352" class="t-box-b">本地单槽位环境前缀缓存加速实测</text>
+  <text x="562" y="377" class="t-box">冷启动全量重算（约 3.5 秒级）</text>
+  <rect x="562" y="385" width="270" height="16" rx="4" fill="#D9CFC1"/>
+  <text x="562" y="421" class="t-green">热缓存前缀命中（最快 ~190 毫秒级）</text>
+  <rect x="562" y="429" width="52" height="16" rx="4" fill="#2A6B49"/>
+  <text x="624" y="442" class="t-mono">端到端最高提速逾 18 倍</text>
+</svg>

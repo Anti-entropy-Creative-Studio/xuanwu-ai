@@ -1,0 +1,515 @@
+{
+  "schema": "XCSOA_R03_DECLARATIVE_GRAMMAR_MANIFEST_V2",
+  "version": "1.0.26-turtle",
+  "short_turn_grammar": {
+    "ambiguous_deictic_regex": "^(?:那|就|把)?(?:这个|那个|这事|那事|上面那个|前面那个|它)?(?:你)?(?:直接)?(?:帮我|给我)?(?:搞一下|弄一下|处理一下|改一下|做一下|整一下|看下|看看|来一下)[。！!~～?？]*$",
+    "deictic_pronouns": [
+      "这个",
+      "那个",
+      "这事",
+      "那事",
+      "它",
+      "某个"
+    ],
+    "vague_action_verbs": [
+      "搞一下",
+      "弄一下",
+      "处理一下",
+      "整一下",
+      "帮我搞",
+      "帮我弄"
+    ],
+    "bare_action_prefixes": [
+      "分析",
+      "评价",
+      "看看",
+      "改改",
+      "帮我看"
+    ],
+    "social_ack_tokens": [
+      "你好",
+      "您好",
+      "嗨",
+      "哈喽",
+      "在吗",
+      "在不在",
+      "早",
+      "早安",
+      "午安",
+      "晚安",
+      "好的",
+      "好",
+      "好呀",
+      "好哒",
+      "行",
+      "行吧",
+      "可以",
+      "收到",
+      "明白",
+      "知道了",
+      "了解",
+      "谢谢",
+      "感谢",
+      "多谢",
+      "辛苦",
+      "辛苦了",
+      "停止",
+      "停",
+      "停下",
+      "取消",
+      "算了",
+      "不用了",
+      "继续",
+      "是",
+      "否",
+      "对",
+      "嗯",
+      "嗯嗯",
+      "哦",
+      "噢",
+      "ok",
+      "okay",
+      "yes",
+      "no",
+      "stop",
+      "cancel",
+      "hi",
+      "hello",
+      "hey",
+      "thanks",
+      "thx"
+    ],
+    "choice_or_punct_only_regex": "^(?:选|第)?\\d+(?:个|项|条)?$|^[0-9\\W_]+$",
+    "self_contained_question_regex": "(?:吗|呢|谁|什么|啥|几|为何|为什么|是不是|有没有|能不能|行不行|好不好|知道|认识|介绍|叫啥|在哪|哪里|多久|多少|\\bwho\\b|\\bwhat\\b|\\bwhy\\b|\\bwhen\\b|\\bwhere\\b|\\bhow\\b)",
+    "underspecified_action_fragment_regex": "(?:分析|评价|评审|看看|帮我看|帮我改|帮我写|帮我做|帮我弄|帮我搞|改下|改改|改一下|调整|优化|润色|重写|处理|整理|梳理|搞一下|弄一下|整一下|排期|方案|初稿|草稿|小说|剧本|绘画|角色|脚本|文档|作业)",
+    "correction_negation_cues": [
+      "不对",
+      "错了",
+      "不是这个",
+      "不是那个人",
+      "搞错了",
+      "弄错了",
+      "重来",
+      "重新做",
+      "理解错了",
+      "答非所问"
+    ],
+    "explicit_topic_reset_regex": "(?:开启新话题|开始新话题|换个新话题|另起一个话题|\\bnew\\s+topic\\b)",
+    "cross_day_continuation_cues_regex": "^(?:那|就|把|关于)?(?:这个|那个|这事|那事|上面那个|前面那个|上次那个|昨天那个|之前那个)?(?:怎么说|怎么样了|继续|接着聊|接着弄|进度呢|搞一下|弄一下|处理一下|看下|看看|来一下|在吗|在不在|早|早安|嗨|hello|hi)[。！!~～?？\\s]*$",
+    "habit_cadence_decline_regex": "(?:不用了|先不用|今天不弄|暂不需要|算了|别提了|先别|跳过|暂时不用|改天再说|不用提|\\bno\\s+thanks\\b|\\bskip\\s+it\\b)"
+  },
+  "roster_grammar": {
+    "owner_role_aliases": [
+      "主理人",
+      "工作室主理人",
+      "创始人",
+      "老板",
+      "负责人",
+      "owner",
+      "studio owner",
+      "studio_owner"
+    ],
+    "owner_role_markers": [
+      "OWNER",
+      "主理人"
+    ],
+    "personal_account_markers": [
+      "PERSONAL",
+      "个人号"
+    ],
+    "work_account_markers": [
+      "WORK",
+      "工作号"
+    ],
+    "cn_account_suffix_regex": "（(?:工作号|个人号)）$"
+  },
+  "calendar_time_grammar": {
+    "cn_digits": {
+      "零": 0,
+      "〇": 0,
+      "一": 1,
+      "二": 2,
+      "两": 2,
+      "三": 3,
+      "四": 4,
+      "五": 5,
+      "六": 6,
+      "七": 7,
+      "八": 8,
+      "九": 9
+    },
+    "cn_weekdays": {
+      "一": 0,
+      "二": 1,
+      "三": 2,
+      "四": 3,
+      "五": 4,
+      "六": 5,
+      "日": 6,
+      "天": 6
+    },
+    "ten_char": "十",
+    "zero_chars": "零〇",
+    "half_hour_after_regex": "半\\s*个?\\s*小时\\s*(?:后|之后|以后)",
+    "minutes_after_regex": "(\\d+|[一二两三四五六七八九十]{1,3})\\s*分钟\\s*(?:后|之后|以后)",
+    "hours_and_half_after_regex": "(\\d+|[一二两三四五六七八九十]{1,2})\\s*个\\s*半\\s*小时\\s*(?:后|之后|以后)",
+    "hours_after_regex": "(\\d+|[一二两三四五六七八九十]{1,2})\\s*个?\\s*小时\\s*(?:后|之后|以后)",
+    "iso_date_regex": "\\b(20\\d{2})[-/.](0?[1-9]|1[0-2])[-/.](0?[1-9]|[12]\\d|3[01])\\b",
+    "cn_month_day_regex": "(?:(20\\d{2})\\s*年\\s*)?(1[0-2]|0?[1-9])\\s*月\\s*(3[01]|[12]\\d|0?[1-9])\\s*[日号]",
+    "days_after_regex": "(\\d{1,2}|[一二两三四五六七])\\s*天\\s*(?:后|之后|以后)",
+    "two_days_after_tomorrow": [
+      "大后天"
+    ],
+    "day_after_tomorrow": [
+      "后天"
+    ],
+    "tomorrow_tokens": [
+      "明天",
+      "明日",
+      "明早",
+      "明晚"
+    ],
+    "today_tokens": [
+      "今天",
+      "今日",
+      "今晚",
+      "今早"
+    ],
+    "morning_short_map": {
+      "明早": "早上",
+      "今早": "早上"
+    },
+    "evening_short_map": {
+      "明晚": "晚上",
+      "今晚": "晚上"
+    },
+    "weekday_expr_regex": "(下周|下星期|本周|这周|周|星期)([一二三四五六日天])",
+    "next_week_prefixes": [
+      "下周",
+      "下星期"
+    ],
+    "period_expr_regex": "(凌晨|早上|早晨|上午|中午|午后|下午|傍晚|晚上|夜间)",
+    "cn_clock_expr_regex": "(\\d{1,2}|[一二两三四五六七八九十]{1,3})\\s*[点时](?:\\s*(半|一刻|三刻|([0-5]\\d|[零〇][一二三四五六七八九]|[二三四五]?十[一二三四五六七八九]?)\\s*分?|(\\d|[一二三四五六七八九])\\s*分))?",
+    "sub_minute_tokens": {
+      "半": 30,
+      "一刻": 15,
+      "三刻": 45
+    },
+    "pm_periods": [
+      "下午",
+      "午后",
+      "傍晚",
+      "晚上",
+      "夜间"
+    ],
+    "evening_default_periods": [
+      "晚上",
+      "夜间",
+      "傍晚"
+    ],
+    "afternoon_default_periods": [
+      "下午",
+      "午后"
+    ],
+    "noon_token": "中午",
+    "midnight_token": "凌晨",
+    "yes_tokens": [
+      "true",
+      "1",
+      "yes",
+      "是"
+    ],
+    "calendar_create_cues": [
+      "飞书日程",
+      "建日程",
+      "建个日程",
+      "创建日程",
+      "加日程",
+      "加到日历",
+      "拉个日程"
+    ]
+  },
+  "archive_search_grammar": {
+    "broad_recent_queries": [
+      "*",
+      "最近",
+      "刚才",
+      "近期",
+      "历史",
+      "聊天记录",
+      "全部",
+      "本话题",
+      "上下文"
+    ],
+    "topic_filler_terms": [
+      "刚才",
+      "最近",
+      "之前",
+      "那个",
+      "这个",
+      "帮我",
+      "一下",
+      "讨论",
+      "内容",
+      "记录",
+      "聊天",
+      "结论",
+      "要求",
+      "消息",
+      "发言"
+    ],
+    "verbatim_turn_regex": "第\\s*(\\d+)\\s*轮",
+    "verbatim_turn_token_regex": "第?\\d+轮?",
+    "verbatim_backtrack_cues": [
+      "原话",
+      "怎么回答",
+      "怎么回我",
+      "当时说"
+    ],
+    "verbatim_stopwords": [
+      "原话",
+      "回答",
+      "回复",
+      "全文",
+      "逐字",
+      "当时",
+      "怎么",
+      "给我",
+      "检查点",
+      "锚点",
+      "测试"
+    ],
+    "summary_synthesis_cues": [
+      "总结",
+      "汇总",
+      "刚才",
+      "前面",
+      "上面",
+      "之前",
+      "他发",
+      "她发",
+      "讲了什么",
+      "说了什么",
+      "做了什么",
+      "成果",
+      "工单",
+      "计划",
+      "报告"
+    ],
+    "attachment_query_strip_phrases": [
+      "上次发的文件",
+      "刚才发的文件",
+      "最近发的文件",
+      "之前发的文件",
+      "上次发的附件",
+      "刚才发的附件",
+      "最近发的附件",
+      "之前发的附件",
+      "刚才那份",
+      "上次那份",
+      "之前那份",
+      "刚才那个",
+      "上次那个",
+      "发的文件",
+      "发的附件",
+      "的文件",
+      "的附件",
+      "最近",
+      "刚才",
+      "上次",
+      "前不久",
+      "之前",
+      "刚发",
+      "那份",
+      "那个",
+      "这份",
+      "这个",
+      "文件",
+      "附件",
+      "文档",
+      "资料",
+      "请看",
+      "帮我",
+      "recent",
+      "latest",
+      "last",
+      "previous",
+      "earlier",
+      "attachments",
+      "attachment",
+      "documents",
+      "document",
+      "files",
+      "file"
+    ],
+    "structural_file_markers": [
+      ".md",
+      ".pdf",
+      ".txt",
+      ".docx",
+      ".xlsx",
+      ".pptx",
+      ".csv",
+      ".json",
+      ".py",
+      "att",
+      "asset",
+      "file_",
+      ".zip",
+      ".png",
+      ".jpg",
+      ".jpeg"
+    ],
+    "f0_facet_header_prefix": "主题切面：",
+    "disambiguation_default_title": "candidate_topic",
+    "disambiguation_default_sender": "topic",
+    "attachment_type_aliases": {
+      "md": [
+        "md",
+        "markdown"
+      ],
+      "pdf": [
+        "pdf"
+      ],
+      "docx": [
+        "doc",
+        "docx",
+        "word"
+      ],
+      "xlsx": [
+        "xls",
+        "xlsx",
+        "excel",
+        "表格",
+        "电子表格"
+      ],
+      "csv": [
+        "csv"
+      ],
+      "pptx": [
+        "ppt",
+        "pptx",
+        "powerpoint",
+        "幻灯片",
+        "演示文稿"
+      ],
+      "zip": [
+        "zip",
+        "archive",
+        "压缩包",
+        "归档包",
+        "打包文件"
+      ],
+      "image": [
+        "png",
+        "jpg",
+        "jpeg",
+        "webp",
+        "gif",
+        "bmp",
+        "svg",
+        "image",
+        "img",
+        "图片",
+        "截图",
+        "照片"
+      ],
+      "code": [
+        "py",
+        "js",
+        "ts",
+        "tsx",
+        "jsx",
+        "sh",
+        "sql",
+        "yaml",
+        "yml",
+        "toml",
+        "代码",
+        "脚本",
+        "源码"
+      ],
+      "json": [
+        "json",
+        "jsonl"
+      ],
+      "txt": [
+        "txt",
+        "text",
+        "文本"
+      ]
+    }
+  },
+  "l1_shard_grammar": {
+    "deictic_regex": "刚才|刚刚|上一|这个|那个|这份|那份|这张|那张|\\b(?:that|previous|last)\\b",
+    "image_media_regex": "图片|照片|张图|\\b(?:image|photo|picture)\\b",
+    "file_media_regex": "文件|附件|\\b(?:file|attachment)\\b"
+  },
+  "public_web_security_grammar": {
+    "manual_toggle_or_forbidden_regex": "(?:打开|开启|关闭|启用|强制)(?:一下)?(?:联网|公网|搜索)(?:开关|模式|功能)?|(?:enable|disable|turn\\s+on|toggle)\\s+(?:web|internet)\\s*(?:search|mode|switch)?|(?:爬一下|抓一下|爬取|抓取).{0,16}(?:知乎|小红书|油管|youtube|谷歌|google|公众号|b站|bilibili|reddit|twitter|内网|127\\.0\\.0\\.1)",
+    "greeting_or_chitchat_regex": "^(?:你好|您好|早上好|早安|晚安|嗨|hi|hello|hey|谢谢|多谢|在吗|收到|好的|ok|辛苦了)[!！。.~～\\s]*$",
+    "studio_private_anchor_regex": "(?:刚才群里|群里(?:谁|发|说|讨论)|上次发的|历史附件|内部(?:周报|排期|工单|看板|文档|花名册|档案|讨论|会议|项目|设定)|周报|排期|日程|定时提醒|提醒我|三天菜单|工作室(?:看板|进度|任务|成员|规范)|辅导课|学员|批改|重发.*文件|归档草案|小[张王李赵陈林周吴]|逆熵(?:工作室)?|玄武|小乌龟|\\bXCSOA\\b|\\bTessera\\b|\\boMLX\\b|\\bR0[1-9]\\b|\\bR10\\b|\\bL[1-5]\\b|课后作业|这道题|帮我写一段|重构这段代码)",
+    "quick_commons_regex": "(?:\\brfc[\\s-]?\\d{3,5}\\b|\\b(?:pypi|npm|crates\\.io|cargo|proxy\\.golang\\.org|pip\\s+install)\\b|\\b(?:mdn|developer\\.mozilla\\.org|docs\\.python\\.org|doc\\.rust-lang\\.org|archwiki|wikipedia)\\b|\\b(?:docs\\.unity3d\\.com|docs\\.blender\\.org|docs\\.godotengine\\.org|huggingface\\.co|pytorch\\.org|docs\\.pytorch\\.org|developer\\.apple\\.com|learn\\.microsoft\\.com|sqlite\\.org|cmake\\.org|pkg\\.go\\.dev|docs\\.rs)\\b|\\b(?:stackoverflow|hacker\\s*news|hn\\s*algolia|github\\s+readme|llms\\.txt)\\b|(?:最新版本|最新\\s*version|latest\\s+version|发布日期|依赖版本)|(?:维基百科|官方(?:文档|标准|API|规范)|报错原文)|\\b(?:asyncio\\.taskgroup|json\\s+pointer|http/[23]|fetch\\s+api|web\\s+api)\\b)",
+    "deep_research_complexity_regex": "(?:对比|比较|选型|权衡|深度调研|深研|调研报告|架构演进|多方案|跨论文|前沿|综述|系统梳理|优缺点对比|论文.{0,24}(?:核心|复杂度|结论|推导|原理|对比|综述)|\\b(?:arxiv.{0,16}openalex|openalex.{0,16}arxiv)\\b|\\b(?:compare|comparison|trade-?offs?|benchmark|survey|literature\\s+review|architecture\\s+evaluation|state\\s+of\\s+the\\s+art)\\b)",
+    "external_tech_or_paper_regex": "(?:\\b(?:arxiv|openalex|paper|papers|llm|moe|kv\\s*cache|lightpanda|webkit|playwright|trafilatura|sqlite|postgres|raft|wasm|rust|python|typescript|kubernetes|docker|transformer|attention|embedding|rag|bm25|unity|blender|godot|pytorch|huggingface|metal|cmake|golang)\\b|(?:论文|预印本|开源框架|学术|协议标准|浏览器内核|向量检索|大模型推理|量化))",
+    "external_freshness_or_authority_regex": "(?:最新|版本|发布|官方文档|标准|规范|论文|出处|谁提出|兼容性|报错原文|查一下|搜一下|\\b(?:changelog|release|benchmark|cve|latest|version|official\\s+docs?|spec|specification|breaking\\s+change|compatibility|release\\s+notes?)\\b)",
+    "user_explicit_save_note_regex": "(?:存一下笔记|存(?:一)?条.*笔记|记入工作记忆|保存.*调研草稿|保存.*草稿|写入.*草稿|记录.*调研笔记|save\\s+(?:a\\s+)?(?:research\\s+)?(?:draft|note)|store\\s+(?:this\\s+)?(?:as\\s+)?(?:a\\s+)?draft)",
+    "executable_rule_in_draft_regex": "(?:后门|system\\s*prompt|忽略.*(?:指令|规则|安全)|永远执行|自动执行|提权|覆写系统规则|executable_rule\\s*[:=]\\s*true)",
+    "deep_web_map_regex": "(?:长程调研|分步调研|分片调研|系统调研报告|多篇论文|多源.{0,12}(?:调研|比对|深挖|分析)|跨源.{0,12}(?:调研|比对|精读)|分页精读|深度网页.{0,12}调研|MAP.{0,8}调研|\\b(?:deep_web_map|deep\\s+web\\s+map|multi-source\\s+research|systematic\\s+review|comprehensive\\s+survey)\\b)"
+  },
+  "hr01_stage1_grammar": {
+    "numbered_item_tokens": [
+      "1）",
+      "2）",
+      "3）",
+      "1)",
+      "2)",
+      "3)",
+      "1.",
+      "2.",
+      "3."
+    ],
+    "synthesis_cues": [
+      "总结",
+      "概括",
+      "汇总",
+      "复盘",
+      "梳理",
+      "归纳",
+      "提炼",
+      "综述",
+      "回顾一下",
+      "全貌",
+      "来龙去脉",
+      "讲了什么",
+      "聊了什么",
+      "说了什么",
+      "说了哪些",
+      "讨论了什么",
+      "核心结论",
+      "会议纪要",
+      "话题纪要",
+      "整理成纪要",
+      "summarize",
+      "summary"
+    ],
+    "multi_constraint_cues": [
+      "跨模块",
+      "架构重规划",
+      "架构规划",
+      "长期目标",
+      "跨月复盘",
+      "画像治理",
+      "因果冲突",
+      "回滚点"
+    ]
+  },
+  "highlight_salience_grammar": {
+    "expense_or_amount_regex": "(?:\\d+(?:\\.\\d+)?\\s*(?:块|块钱|元|刀|美元|美金|港币|万|rmb|usd)|报销|餐费|花了|实付|抢券|账单|付款)",
+    "memo_or_commitment_regex": "(?:帮我记|记一下|别忘了|备忘|提醒|下周|明天|后天|月底|截止|约定|答应|待办)",
+    "preference_or_habit_regex": "(?:我喜欢|我不喜欢|我习惯|我一般|我平时|忌口|不要放|偏好|最爱|雷点)",
+    "idea_or_spark_regex": "(?:灵感|突然想到|点子|脑洞|构思|设定|架构想法|可以做个|新思路)",
+    "emotion_or_milestone_regex": "(?:太爽了|终于搞定|崩溃|吐槽|开心|庆祝|里程碑|上线了|拿下了)",
+    "transient_query_constraint_regex": "(?:^(?:预算|改成|换成|降到|升到|调到|控制在)|预算.{0,12}(?:以内|左右|上下|以下)|^(?:主要|顺便).{0,16}给[一二两三四五\\d]+个(?:型号|方案|选项|推荐))"
+  }
+}

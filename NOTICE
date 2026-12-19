@@ -1,0 +1,40 @@
+Xuanwu AI Personal Solo (Apache-2.0 Source Edition)
+Copyright 2026 Anti-Entropy Studio (yidewen)
+
+This product includes software developed by Anti-Entropy Studio (yidewen).
+
+1. Source Code License (Apache License, Version 2.0)
+   The software source code in this repository is licensed under the Apache
+   License, Version 2.0 (the "License"). You may obtain a copy of the License
+   at http://www.apache.org/licenses/LICENSE-2.0 and in the root LICENSE file.
+
+2. Explicit Exclusion of Proprietary Art, Audio, Video & Brand Assets
+   Pursuant to Section 4(d) and Section 6 of the Apache License, Version 2.0,
+   the following directories, file types, and brand assets are EXCLUDED from
+   Apache-2.0 and are governed exclusively by LICENSE-ASSETS (All Rights
+   Reserved by Anti-Entropy Studio / yidewen):
+
+   - Music, 40 built-in audio tracks, ambient soundscapes, and sound effects:
+     * portal/modular_src/audio/
+     * All *.mp3, *.wav, *.ogg, *.m4a, *.flac, *.aac files bundled in official
+       macOS (.dmg/.app) and Windows (.exe) installers
+   - Visual artwork, sculpture renders, illustrations, and UI textures:
+     * portal/modular_src/assets/ (*.webp, *.png)
+   - Application icons, tray icons, and installer artwork:
+     * desktop/src-tauri/icons/ (*.icns, *.ico, *.png, *.jpg, *.tiff)
+     * packaging/windows_nsis/icon.ico
+   - Recorded onboarding videos and poster stills:
+     * desktop/onboarding_assets/ (feishu_bot_setup.mp4, onboarding_poster.png,
+       and any *.mp4 / *.mov files)
+   - Whitepaper publication & brand visual assets:
+     * docs/whitepaper/ (*.pdf, *.svg)
+   - Brand names and trademarks:
+     * "玄武 AI", "Xuanwu AI", "逆熵工作室", "Anti-Entropy Studio"
+
+3. Mandatory Obligation for Downstream Forks and Redistributors
+   Any individual or organization redistributing source code or derivative
+   works under the Apache License, Version 2.0 MUST:
+   (a) Retain this NOTICE file intact as required by Apache-2.0 Section 4(d);
+   (b) Remove or replace ALL proprietary music, audio, visual artwork, icon,
+       video, and trademark assets listed above prior to distributing modified
+       clients, repackaged installers, or derivative works.

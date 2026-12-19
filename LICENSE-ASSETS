@@ -1,0 +1,83 @@
+# Xuanwu AI Proprietary Art, Audio, Video & Brand Assets License (All Rights Reserved)
+# 玄武 AI 专有音乐、美术、视频与品牌资产版权声明（保留所有权利）
+
+Copyright (c) 2026 Anti-Entropy Studio (yidewen) / 逆熵工作室（yidewen）. All Rights Reserved.
+
+---
+
+## 中文声明
+
+### 1. 适用范围（专有艺术与音频资产）
+
+本许可声明适用于玄武 AI 个人版（`Xuanwu AI Personal Solo`）源代码仓库以及全部官方二进制安装包（macOS `.dmg` / `.app` 与 Windows `.exe` 安装程序）中包含或随附的以下全部非代码内容（以下统称“专有艺术与音频资产”）：
+
+1. **音乐作品与环境声场音轨**：包含内置 40 首音频轨道、环境白噪音与声景音轨，以及全部 `.mp3`、`.wav`、`.ogg`、`.m4a`、`.flac`、`.aac` 音频文件与相关音频编排元数据；
+2. **音效与交互提示音**：界面反馈音效及一切录音制品；
+3. **美术插画与界面视觉资产**：雕塑渲染图、铅笔素描与昼夜双态视觉图、界面材质纹理、背景图（含 `portal/modular_src/assets/` 目录下全部 `.webp`、`.png` 等图像文件）；
+4. **应用图标与安装器视觉**：全部应用图标、菜单栏/托盘图标与 DMG/NSIS 界面视觉资源（含 `desktop/src-tauri/icons/` 与 `packaging/windows_nsis/icon.ico` 下全部 `.icns`、`.ico`、`.png`、`.jpg`、`.tiff` 文件）；
+5. **实录教学视频与白皮书视觉成稿**：内置引导视频、封面静帧（含 `desktop/onboarding_assets/` 下 `feishu_bot_setup.mp4`、`onboarding_poster.png` 及一切 `.mp4`/`.mov` 文件）及 `docs/whitepaper/` 下的品牌架构视觉图与白皮书成稿；
+6. **品牌名称与商标标识**：“玄武 AI”、“Xuanwu AI”、“逆熵工作室”、“Anti-Entropy Studio”及相关徽标与视觉识别系统。
+
+### 2. 非开源声明
+
+上述“专有艺术与音频资产”**不属于开源内容，不适用 Apache License 2.0 或任何开源协议、知识共享（Creative Commons）协议或公有领域奉献声明**。
+
+尽管本仓库中的软件源代码遵循 `LICENSE` 所载之 Apache License 2.0 开放授权，但该开源授权**严格限于软件源代码本身**，绝不延及任何专有艺术与音频资产。上述全部资产的著作权、录音录像制作者权、邻接权及商标权益均由 **逆熵工作室（Anti-Entropy Studio · yidewen）** 全权保留（**All Rights Reserved**）。
+
+### 3. 有限终端使用授权
+
+在遵守本声明全部条款的前提下，版权方仅授予从官方渠道下载并安装原版玄武 AI 软件的终端用户一项**非排他、不可转让、不可再许可、可撤销的个人运行期使用权**：
+
+- 仅限在未经篡改、未剥离资产的官方原版玄武 AI 软件界面内部正常播放音频与显示界面美术、图标及引导视频；
+- 本授权不转让任何所有权，亦不授予任何形式的再分发、改编、商用或公开表演权利。
+
+### 4. 严格禁止行为
+
+未经逆熵工作室（Anti-Entropy Studio · yidewen）事先书面授权，严禁任何个人、组织或自动化程序从事以下行为：
+
+- **(a) 提取、拆解、转码或单独分发**：从安装包（`.dmg` / `.app` / `.exe`）、运行期缓存或代码仓库中提取、拆解、转码、镜像或单独上传分发任何音乐音轨、环境声场、视频或美术图像文件；
+- **(b) 第三方 Fork 或衍生软件重新打包分发**：在第三方 Fork、修改版客户端、二次发行包或任何商业/非商业衍生软件中重新打包、捆绑或分发上述音乐、视频与美术资产。任何依据 Apache License 2.0 对源代码进行 Fork、修改或重新编译分发的下游项目，**必须在分发前自行移除或替换为自有或已获合法授权的音频、美术、图标、视频与品牌名称**；
+- **(c) 跨媒介商用与公开传播**：将上述音乐音轨、音效、视频或美术资产用于视频配乐、直播背景音、播客、游戏、广告宣传、实体印刷、商业演出或任何形式的公开传播与信息网络传播；
+- **(d) 人工智能与机器学习训练**：将任何音乐、音频、视频或美术资产用于人工智能或机器学习模型的预训练、微调、适配层训练、声音克隆、音频生成、图像风格迁移、特征抽取或公开/私有数据集构建。
+
+### 5. 权利保留与联系
+
+除本声明第 3 条明确授予的有限运行期使用权外，版权方保留一切未明确授予的权利。如需商业授权或品牌合作，请联系版权方 Anti-Entropy Studio (yidewen) 获取书面许可。
+
+---
+
+## English License Terms
+
+### 1. Scope of Covered Proprietary Assets
+
+This license governs all non-code creative, audio, visual, video, and brand materials included in or distributed with the Xuanwu AI Personal Solo repository and official binary installers (macOS `.dmg` / `.app` and Windows `.exe` installers), collectively referred to as the **"Proprietary Art & Audio Assets"**, including without limitation:
+
+1. **Music & Ambient Soundscapes**: All 40 built-in audio tracks, ambient soundscapes, and every `.mp3`, `.wav`, `.ogg`, `.m4a`, `.flac`, and `.aac` file;
+2. **Sound Effects & Audio Recordings**: All UI sound effects and master audio recordings;
+3. **Artwork, Illustrations & UI Textures**: All sculpture renders, sketch layers, day/night visual artwork, surface textures, and image assets under `portal/modular_src/assets/` (`.webp`, `.png`, etc.);
+4. **Application Icons & Installer Visuals**: All `.icns`, `.ico`, `.png`, `.jpg`, and `.tiff` icon and installer visual assets under `desktop/src-tauri/icons/` and `packaging/windows_nsis/icon.ico`;
+5. **Recorded Tutorial Videos & Whitepaper Visuals**: Onboarding video recordings and poster stills under `desktop/onboarding_assets/` (`feishu_bot_setup.mp4`, `onboarding_poster.png`, and any `.mp4`/`.mov` files) as well as official whitepaper publication and brand diagram visuals under `docs/whitepaper/`;
+6. **Trademarks & Brand Identifiers**: The names, logos, and brand marks "玄武 AI", "Xuanwu AI", "逆熵工作室", and "Anti-Entropy Studio".
+
+### 2. Non-Open-Source Declaration (All Rights Reserved)
+
+The Proprietary Art & Audio Assets are **NOT open source** and are **explicitly excluded from the Apache License, Version 2.0**, and from any other open-source or Creative Commons license.
+
+While software source code in this repository is licensed under the Apache License, Version 2.0 (see `LICENSE`), that license applies **solely to software source code**. All copyrights, neighboring rights, sound recording rights, and trademark rights in and to the Proprietary Art & Audio Assets are exclusively reserved by **Anti-Entropy Studio (yidewen) — All Rights Reserved**.
+
+### 3. Limited End-User Runtime License
+
+Subject to strict compliance with this agreement, Anti-Entropy Studio (yidewen) grants end users who download the official, unmodified Xuanwu AI software a **non-exclusive, non-transferable, non-sublicensable, revocable personal runtime license** solely to play and display the Proprietary Art & Audio Assets normally inside the unmodified official Xuanwu AI application interface.
+
+### 4. Strictly Prohibited Uses
+
+Without prior written permission from Anti-Entropy Studio (yidewen), you may NOT:
+
+- **(a) Extract, Disassemble, Transcode, or Standalone Redistribute**: Extract, rip, disassemble, transcode, mirror, or redistribute any music track, soundscape, video, or artwork file separately from the official installer or repository;
+- **(b) Repackage or Bundle in Third-Party Forks or Derivatives**: Repackage, bundle, or redistribute any Proprietary Art & Audio Assets in third-party forks, modified clients, or commercial/non-commercial derivative software. Downstream forks distributing source builds or modified binaries under Apache-2.0 **must remove or replace all Proprietary Art & Audio Assets and brand marks prior to distribution**;
+- **(c) External Media, Commercial, or Public Distribution**: Use any music, audio, video, or artwork asset for video soundtracks, livestreams, podcasts, games, advertising, merchandise, commercial performances, or public broadcast/communication;
+- **(d) AI / ML Training, Cloning, or Dataset Construction**: Use any music, audio, video, or visual asset for artificial intelligence or machine learning model pre-training, fine-tuning, adapter training, voice/audio cloning, style transfer, or dataset construction.
+
+### 5. Reservation of Rights
+
+All rights not expressly granted in Section 3 are reserved by Anti-Entropy Studio (yidewen). For commercial licensing inquiries, obtain written authorization from the rights holder.

@@ -1,0 +1,56 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "玄武 AI 个人版",
+  "version": "1.0.0",
+  "identifier": "ai.xuanwu.personal.desktop",
+  "build": {
+    "frontendDist": "../../packaging/windows_nsis/staging_www"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "玄武 AI 个人版 (v1.0.0 · Apache-2.0)",
+        "width": 1440,
+        "height": 860,
+        "minWidth": 1120,
+        "minHeight": 680,
+        "resizable": true,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' http://127.0.0.1:48776 http://127.0.0.1:11234 data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; media-src 'self' http://127.0.0.1:48776 blob: data:;"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../../packaging/windows_nsis/staging/": "resources/",
+      "../../LICENSE": "LICENSE",
+      "../../LICENSE-ASSETS": "LICENSE-ASSETS",
+      "../../NOTICE": "NOTICE",
+      "../../THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.txt"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      },
+      "nsis": {
+        "displayLanguageSelector": false,
+        "languages": ["SimpChinese", "English"],
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "compression": "zlib"
+      }
+    }
+  }
+}

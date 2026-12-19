@@ -1,0 +1,313 @@
+{
+  "schema_version": "l3_playbooks.v3",
+  "handle_role_badges": {
+    "origin_contract": "源头立项契约单",
+    "prev_wake_episode": "上一轮定时督办单",
+    "prev_evidence_ocr": "上轮历史打卡凭证·旧OCR",
+    "curr_evidence_ocr": "本轮新交打卡凭证·新OCR"
+  },
+  "deployment_anchors": {
+    "timezone": "Asia/Shanghai",
+    "study_group_chat_id": "oc_test_fixture_10",
+    "leader_work_open_id": "<MEMBER_OPEN_ID_02>",
+    "leader_p2p_chat_id": "<FEISHU_CHAT_ID_01>",
+    "daily_cycle_rollover_local": "04:00"
+  },
+  "matching": {
+    "dense_match_threshold": 0.55,
+    "sparse_match_threshold": 0.16,
+    "f0_habit_weight": 0.15
+  },
+  "playbooks": [
+    {
+      "playbook_id": "daily_checkin_supervision_v1",
+      "title": "每日持续打卡督学契约",
+      "preserve_playbook_title": true,
+      "semantic_anchor_text": "安排成员每天背单词、每日学习打卡、每天固定时间催交截图凭证并在打卡群每晚十点汇总完成情况",
+      "semantic_exemplars": [
+        "让他开始每天背单词并每天交打卡截图",
+        "督促成员每日学习打卡，晚上没交就催",
+        "每天提醒成员完成学习任务并上传截图凭证"
+      ],
+      "schedule_mode": "DAILY_RECURRING",
+      "calendar_route": "ROUTE_A_PERSONAL_FREE",
+      "default_evidence_mode": "FILE_OR_IMAGE_REQUIRED",
+      "mandatory_nudge_times_local": [
+        "20:00",
+        "21:00",
+        "00:00"
+      ],
+      "daily_group_summary_time_local": "22:00",
+      "casual_nudge_policy": {
+        "enabled": true,
+        "window_local": [
+          "10:30",
+          "18:30"
+        ],
+        "base_probability": 0.35,
+        "max_per_member_per_day": 1
+      },
+      "required_evidence_kinds": [
+        "IMAGE_OCR",
+        "DOCUMENT_FILE"
+      ],
+      "default_standard_prompt_hint": "请补充每日达标标准（例如：每日新学+复习满100词，截图需清晰包含当日日期与完成词数）",
+      "default_requires_leader_review": false
+    },
+    {
+      "playbook_id": "deadline_course_receipt_v1",
+      "title": "阶段课时与材料交付",
+      "preserve_playbook_title": true,
+      "semantic_anchor_text": "要求成员在指定截止日期前上完几节课或完成阶段任务，提前预警与到点催办，必须提交真实完课文件或截图回执，口头回复无效",
+      "semantic_exemplars": [
+        "让他周五前上完三节课并交回执",
+        "截止日期前完成课程并上传完课证明",
+        "提前一天提醒成员按时交阶段任务文件"
+      ],
+      "schedule_mode": "DEADLINE_MILESTONE",
+      "calendar_route": "ROUTE_A_PERSONAL_FREE",
+      "default_evidence_mode": "FILE_OR_IMAGE_REQUIRED",
+      "advance_warning_offsets_hours": [
+        24,
+        3
+      ],
+      "daily_group_summary_time_local": "22:00",
+      "casual_nudge_policy": {
+        "enabled": true,
+        "window_local": [
+          "11:00",
+          "19:00"
+        ],
+        "base_probability": 0.25,
+        "max_per_member_per_day": 1
+      },
+      "required_evidence_kinds": [
+        "DOCUMENT_FILE",
+        "IMAGE_OCR"
+      ],
+      "default_standard_prompt_hint": "请补充通关标准（例如：需上满指定课时并上传含课时编号与完成状态的正式回执文件或清晰截图）",
+      "default_requires_leader_review": true
+    },
+    {
+      "playbook_id": "time_window_session_v1",
+      "title": "时段课程与安排",
+      "preserve_playbook_title": false,
+      "semantic_anchor_text": "安排去上课、排练、自习、训练或指定几点到几点的时间段安排，到点提醒开始并在结束时自动唤醒跟进完成情况",
+      "semantic_exemplars": [
+        "让他明天下午两点到四点去上课",
+        "安排今晚七点到九点编曲排练，结束后汇报进度",
+        "记一下明天上午九点半到十一点半去上专业课"
+      ],
+      "schedule_mode": "TIME_WINDOW",
+      "calendar_route": "ROUTE_A_PERSONAL_FREE",
+      "default_evidence_mode": "TEXT_OR_FILE_ACK",
+      "daily_group_summary_time_local": "22:00",
+      "casual_nudge_policy": {
+        "enabled": false,
+        "window_local": [
+          "00:00",
+          "00:00"
+        ],
+        "base_probability": 0.0,
+        "max_per_member_per_day": 0
+      },
+      "required_evidence_kinds": [
+        "TEXT_CHECKIN",
+        "IMAGE_OCR",
+        "DOCUMENT_FILE"
+      ],
+      "default_standard_prompt_hint": "请补充完成要求（例如：按时上课并在下课后汇报课堂重点；若写明需交截图/笔记照片将自动开启硬文件核验）",
+      "default_requires_leader_review": false
+    },
+    {
+      "playbook_id": "meeting_coordination_v1",
+      "title": "多人会议协同",
+      "preserve_playbook_title": false,
+      "semantic_anchor_text": "发起开会通知、项目碰头会、周会或多人讨论会，按通路B共享合并同一会议日程并准时唤醒参会人",
+      "semantic_exemplars": [
+        "通知Member06明天下午三点到四点开项目碰头会",
+        "约大家今晚八点开个周会对齐进度",
+        "发个开会通知，明天上午十点评审美术方案"
+      ],
+      "schedule_mode": "TIME_WINDOW",
+      "calendar_route": "ROUTE_B_SHARED_MEETING",
+      "default_evidence_mode": "TEXT_OR_FILE_ACK",
+      "daily_group_summary_time_local": "22:00",
+      "casual_nudge_policy": {
+        "enabled": false,
+        "window_local": [
+          "00:00",
+          "00:00"
+        ],
+        "base_probability": 0.0,
+        "max_per_member_per_day": 0
+      },
+      "required_evidence_kinds": [
+        "TEXT_CHECKIN",
+        "DOCUMENT_FILE"
+      ],
+      "default_standard_prompt_hint": "请补充会议议题或会前准备要求（例如：准时参会，会前准备好本周进度简报）",
+      "default_requires_leader_review": false
+    }
+  ],
+  "composable_fallback_archetype": {
+    "playbook_id": "composable_custom_obligation_v1",
+    "title": "阶段任务安排",
+    "preserve_playbook_title": false,
+    "schedule_mode": "DEADLINE_MILESTONE",
+    "calendar_route": "ROUTE_A_PERSONAL_FREE",
+    "default_evidence_mode": "TEXT_OR_FILE_ACK",
+    "daily_group_summary_time_local": "22:00",
+    "required_evidence_kinds": [
+      "TEXT_CHECKIN",
+      "IMAGE_OCR",
+      "DOCUMENT_FILE"
+    ],
+    "default_standard_prompt_hint": "请补充完成标准（若写明需交截图/文件/照片将自动开启硬文件核验，否则支持文字或附件反馈）",
+    "default_requires_leader_review": false
+  },
+  "ocr_field_semantic_map": {
+    "Words Reviewed": "已复习词数",
+    "Words Learned": "已学词数",
+    "New Words": "新学词数",
+    "Streak": "连续打卡天数",
+    "Completed Lessons": "已完成课时",
+    "Lessons": "课时",
+    "Today": "今日",
+    "Progress": "进度",
+    "Completed": "已完成",
+    "Minutes": "学习分钟数"
+  },
+  "metric_unit_families": {
+    "word": [
+      "词",
+      "个单词",
+      "单词",
+      "word",
+      "words",
+      "已复习词数",
+      "已学词数",
+      "新学词数"
+    ],
+    "lesson": [
+      "课时",
+      "节课",
+      "节",
+      "lesson",
+      "lessons",
+      "已完成课时"
+    ],
+    "day": [
+      "天",
+      "day",
+      "days",
+      "连续打卡天数"
+    ],
+    "minute": [
+      "分钟",
+      "min",
+      "学习分钟数"
+    ]
+  },
+  "ocr_patterns": {
+    "iso_date": "(20\\d{2})[-/.年](\\d{1,2})[-/.月](\\d{1,2})",
+    "month_day_cn": "(\\d{1,2})月(\\d{1,2})[日号]",
+    "numeric_metric": "(\\d{1,5})\\s*(词|个单词|单词|words?|课时|节课|节|lessons?|天|days?|分钟|min)",
+    "standard_threshold": "(\\d{1,5})\\s*(词|个单词|单词|words?|课时|节课|节|lessons?|天|days?|分钟|min)"
+  },
+  "dossier_labels": {
+    "header": "【L3 履约核验档案｜跨代血缘三段式中文重编译】",
+    "section_origin": "第一段【源头立项契约与通关标准（句柄 {handle}）】",
+    "section_prev": "第二段【历史督办血缘与上一轮旧凭证 OCR（句柄 {wake_handle} / {prev_handle}）】",
+    "section_curr": "第三段【本轮新交凭证双语 OCR 与防重放差分结论（句柄 {curr_handle}）】",
+    "pass_standard": "主理人通关标准",
+    "required_evidence": "必交凭证类型",
+    "leader_review": "是否需主理人亲自过目",
+    "leader_review_yes": "需要（初验达标后呈报主理人拍板）",
+    "leader_review_no": "不需要（AI 验真达标直接通关并推 T 回执）",
+    "cycle_due": "当前周期应交截止",
+    "first_submission": "本契约首次提交，无历史旧凭证",
+    "prev_wake_at": "上一轮唤醒时间",
+    "prev_verdict": "历史反馈结论",
+    "file_name": "凭证文件名",
+    "sha_prefix": "SHA-256 前 12 位指纹",
+    "ocr_excerpt": "中英双语 OCR 摘录",
+    "dates_found": "识别日期",
+    "metrics_found": "识别数量指标",
+    "field_mapping": "英文字段中文映射",
+    "none": "（无）",
+    "alert_hash_replay": "【系统硬警报：字节级哈希与历史凭证 ATT1 完全一致，属重复上传旧图，严禁判定通关】",
+    "alert_no_progress": "【系统风险提示：OCR 文本与上轮 ATT1 高度重合且未检出今日新进度，请严格核对通关标准】",
+    "alert_no_attachment": "【系统硬拦截：本轮无任何文件或图片附件，仅口头声称完成，按 PassGate 铁律必须拒绝通关并要求补交凭证文件】",
+    "alert_below_standard": "【系统差距提示：识别到的数量指标 {observed} 未达到通关标准 {required}】",
+    "alert_unreadable": "【系统提示：凭证未能识别出有效文字，请重新上传清晰截图或正式文件】",
+    "verdict_ok": "【系统差分结论：新凭证与历史凭证不同且识别到有效进度】"
+  },
+  "messages": {
+    "commit_card_title": "任务安排确认｜{playbook_title}",
+    "commit_card_intro": "- **执行成员**：{assignee_name}\n- **时间与督办拓扑**：{schedule_brief}\n- **日历同步策略**：{calendar_route_label}",
+    "commit_input_standard_label": "验收要求",
+    "commit_select_review_label": "核验方式",
+    "commit_review_auto": "AI 核验达标后直接结项",
+    "commit_review_leader": "初验达标后呈报给我过目",
+    "commit_schedule_placeholder": "可选：微调时间（如 明天 14:00-16:00 或 每天 09:30）",
+    "commit_submit": "确认安排",
+    "commit_cancel": "取消",
+    "commit_empty_standard_toast": "请先补充完成标准后再立项",
+    "commit_done_toast": "已立项并写入状态机",
+    "cancel_obligation_button": "撤销任务并清除日程",
+    "cancel_obligation_toast": "已撤销该事项，正在后台清除飞书日程",
+    "refresh_group_board_button": "刷新今日/明日看板",
+    "refresh_group_board_toast": "已刷新今日与明日全员日程看板",
+    "member_card_title": "新的任务安排｜{playbook_title}",
+    "member_card_body": "- **事项安排**：{goal}\n- **时间安排**：{schedule_brief}\n- **完成标准**：{pass_standard_text}",
+    "member_ack_button": "确认收到",
+    "member_ack_toast": "已确认收到，已通知主理人",
+    "leader_ack_receipt": "【接单回执】{assignee_name} 已确认收到「{playbook_title}」（{schedule_brief}），L3 状态机已进入精准时钟跟踪。",
+    "nudge_slot": "【{slot}定时督办】今天的「{playbook_title}」还没收到反馈哦。标准：{pass_standard_text}。",
+    "window_start_wake": "【时段开始提醒】「{playbook_title}」（{schedule_brief}）即将/已经开始啦，注意按时安排；结束后直接在这里跟我反馈即可（要求：{pass_standard_text}）。",
+    "window_end_wake": "【时段结束跟进】「{playbook_title}」（{schedule_brief}）时段已结束，进展如何？请按要求反馈或提交材料：{pass_standard_text}。",
+    "window_followup_wake": "【时段二次跟进】「{playbook_title}」（{schedule_brief}）结束已满 {followup_minutes} 分钟，尚未收到完成反馈或材料（要求：{pass_standard_text}），方便时发我即可。",
+    "deadline_warning": "【截止预警】「{playbook_title}」距离截止还有 {remaining_label}（要求：{pass_standard_text}），请注意推进进度。",
+    "deadline_due_wake": "【截止到点催办】「{playbook_title}」已到达预定截止时间，尚未收到结项反馈，请尽快按要求提交：{pass_standard_text}。",
+    "obligation_cancelled_member": "【安排已取消】主理人已撤销「{playbook_title}」（原定：{schedule_brief}），对应飞书日程已同步清除，无需继续提交。",
+    "obligation_rescheduled_member": "【时间调整通知】「{playbook_title}」已更新为：{schedule_brief}，飞书日程与提醒时间已同步调整。",
+    "casual_nudges": [
+      "顺嘴提醒一句：今天的「{playbook_title}」记得抽空完成哈～",
+      "路过提醒：别忘了今天的「{playbook_title}」，做完直接发我就行。"
+    ],
+    "group_rollup_title": "【学习打卡群｜{date_key} 22:00 履约汇总】",
+    "group_rollup_passed": "已完成：{names}",
+    "group_rollup_pending": "进行中/待提交：{names}",
+    "group_rollup_empty": "今日无进行中的履约契约。",
+    "pass_receipt_leader": "【T 通关回执】{assignee_name} 已完成「{playbook_title}」{date_key} 周期。\n血缘：{lineage}\n{dossier_brief}",
+    "pass_reply_member": "核验通过，「{playbook_title}」已完成记录，辛苦啦！",
+    "review_card_title": "呈报过目｜{assignee_name}「{playbook_title}」",
+    "review_card_body": "AI 初验已达标，请过目拍板。\n血缘：{lineage}\n{dossier_brief}",
+    "review_approve": "批准通关",
+    "review_return": "退回补交",
+    "review_pending_member": "反馈初验达标，已呈报主理人过目，请稍候。",
+    "review_approved_member": "主理人已批准结项「{playbook_title}」。",
+    "review_returned_member": "主理人退回了本次提交，请按标准补充：{pass_standard_text}",
+    "reject_no_attachment": "收到～不过「{playbook_title}」要求上传真实截图或文件凭证才能通关，仅口头回复无效，麻烦补发一下凭证。",
+    "reject_replay": "这张凭证与之前提交过的完全一致，疑似重复上传旧图，请提交今天的新凭证。",
+    "reject_no_progress": "凭证内容与上一轮几乎相同且没看到今天的新进度，请提交包含今日日期与完成数量的新截图。",
+    "reject_below_standard": "凭证识别到的数量为 {observed}，还没达到通关标准 {required}，继续加油后再提交。",
+    "reject_unreadable": "这份凭证没能识别出有效文字，请重新上传清晰截图或正式文件。",
+    "calendar_degraded_note": "飞书日程同步未获日历写权限（{reason}），已启用本地精准状态机时钟（DEGRADED_LOCAL_CLOCK_ACTIVE），不影响唤醒催办。",
+    "calendar_synced_note": "飞书日程已按 {route_label} 完成同步。",
+    "ics_summary": "{assignee_name}｜{playbook_title}",
+    "wake_reason_labels": {
+      "MANDATORY_NUDGE": "阶梯定时督办",
+      "WINDOW_START_WAKE": "时段开始提醒",
+      "WINDOW_END_WAKE": "时段结束跟进",
+      "WINDOW_FOLLOWUP_WAKE": "时段结束后二次温和跟进",
+      "DEADLINE_WARNING": "截止前预警",
+      "DEADLINE_DUE": "截止到点催办",
+      "GROUP_ROLLUP": "22:00 打卡群汇总",
+      "CASUAL_NUDGE": "有界随机顺嘴提醒",
+      "EVIDENCE_SUBMISSION": "成员提交反馈/凭证"
+    },
+    "private_reminder_wake": "【个人提醒】到时间啦：{playbook_title}（{schedule_brief}）～"
+  }
+}

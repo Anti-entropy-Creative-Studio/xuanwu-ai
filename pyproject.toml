@@ -1,0 +1,19 @@
+[project]
+name = "xcsoa-m02-isolated-core"
+version = "0.2.0"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+document-media = []
+native-inference = []
+native-embedding = ["gguf==0.19.0", "websockets==15.0.1"]
+
+[tool.uv]
+package = false
+
+[tool.xcsoa]
+profile = "core-synthetic-only"
+document-media-status = "R03_FIXED_NATIVE_CANDIDATE_OPERATOR_MANAGED"
+native-inference-status = "M08_NOT_IMPLEMENTED_NOT_LOCKED"
+feishu-adapter-status = "M03_NOT_IMPLEMENTED_NOT_LOCKED"

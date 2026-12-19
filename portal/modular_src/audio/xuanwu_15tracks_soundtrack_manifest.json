@@ -1,0 +1,468 @@
+{
+  "schema_version": "xuanwu.studio_soundtrack_manifest.v1",
+  "generated_at": "2026-12-15T03:10:00Z",
+  "composer": "Anti-Entropy Studio (yidewen)",
+  "production_tool": "Sibelius + NotePerformer",
+  "design_intent": "静静陪伴的空间声音装置（按有效发声区间裁剪静音尾巴、全曲目 -23.5dB 温和响度对齐、定时偶发渐入渐出 + 随时 500ms 丝滑静音关闭）",
+  "sampler_defaults": {
+    "default_enabled_after_first_gesture": true,
+    "persist_mute_key": "xuanwu_studio_audio_muted_v1",
+    "master_companion_volume": 0.62,
+    "fade_in_sec": 2.6,
+    "fade_out_sec": 3.6,
+    "mute_toggle_fade_ms": 500,
+    "rest_interval_range_sec": [
+      42,
+      85
+    ],
+    "drive_threejs_layer2_crease_glow": true
+  },
+  "track_count": 15,
+  "tracks": [
+    {
+      "id": "track_10_find_snow_miracle",
+      "filename": "Find the snow miracle.mp3",
+      "title": "Find the Snow Miracle",
+      "composer": "yidewen (Sibelius + NotePerformer Original)",
+      "pool": "portal_ritual",
+      "is_draft": false,
+      "auto_trigger_in_companion": true,
+      "instrumentation": "Solo Strings, A Cappella Choir, Solo Flute & Radiant Orchestra",
+      "bytes": 4784141,
+      "sha256": "8a1232244c02525c90342155b71c3d477490e91e34a40a6fadc38cc96dd924b4",
+      "file_total_duration_sec": 298.94,
+      "active_audio_end_sec": 296.93,
+      "active_mean_db": -15.5,
+      "active_peak_db": 0.0,
+      "normalized_gain_db": -8.0,
+      "normalized_gain_linear": 0.3981,
+      "cue_windows": [
+        {
+          "label": "初雪独奏弦乐与无伴奏圣咏长笛",
+          "in_sec": 0.0,
+          "out_sec": 104.0
+        }
+      ]
+    },
+    {
+      "id": "track_06_navigator_hope",
+      "filename": "Navigator航海家(大型希望)sib.mp3",
+      "title": "Navigator 航海家（大型希望）",
+      "composer": "yidewen (Sibelius + NotePerformer Original)",
+      "pool": "quiet_companion",
+      "is_draft": false,
+      "auto_trigger_in_companion": true,
+      "instrumentation": "Piano, Solo Violin, Solo Horn/Trumpet & Hopeful Orchestra",
+      "bytes": 7225247,
+      "sha256": "f13a2df4f409aded0f0f752ad7d940d4b6d709c21c6481fbd2503ab7834860a9",
+      "file_total_duration_sec": 451.51,
+      "active_audio_end_sec": 449.24,
+      "active_mean_db": -20.6,
+      "active_peak_db": -1.7,
+      "normalized_gain_db": -2.9,
+      "normalized_gain_linear": 0.7161,
+      "cue_windows": [
+        {
+          "label": "晨光钢琴分解和弦与弦乐初升",
+          "in_sec": 0.0,
+          "out_sec": 57.5
+        },
+        {
+          "label": "安静钢琴独白至独奏小提琴希望主题",
+          "in_sec": 58.0,
+          "out_sec": 137.0
+        },
+        {
+          "label": "尾声高音八音盒钢琴与温暖铜管独奏收束",
+          "in_sec": 368.0,
+          "out_sec": 448.5
+        }
+      ]
+    },
+    {
+      "id": "track_12_no_body_survival",
+      "filename": "No Body Survival无人生还.mp3",
+      "title": "No Body Survival 无人生还",
+      "composer": "yidewen (Sibelius + NotePerformer Original)",
+      "pool": "dramatic_showcase",
+      "is_draft": false,
+      "auto_trigger_in_companion": true,
+      "instrumentation": "Harp, Piano, Cello, Flute & Cinematic Percussion",
+      "bytes": 6279504,
+      "sha256": "00fa619a4b13d42cad64eb49520a59c48dbf5043bbf6887caaa7fc5b0f64955a",
+      "file_total_duration_sec": 392.4,
+      "active_audio_end_sec": 385.78,
+      "active_mean_db": -19.2,
+      "active_peak_db": 0.0,
+      "normalized_gain_db": -4.3,
+      "normalized_gain_linear": 0.6095,
+      "cue_windows": [
+        {
+          "label": "中段竖琴与清澈钢琴长笛静谧呼吸（可入静伴池）",
+          "in_sec": 141.0,
+          "out_sec": 212.0
+        },
+        {
+          "label": "尾声长笛与钢琴微光消散（可入静伴池）",
+          "in_sec": 351.0,
+          "out_sec": 385.5
+        }
+      ]
+    },
+    {
+      "id": "track_01_instruments_return",
+      "filename": "乐器(回归版本).mp3",
+      "title": "乐器（回归版本）",
+      "composer": "yidewen (Sibelius + NotePerformer Original)",
+      "pool": "quiet_companion",
+      "is_draft": true,
+      "auto_trigger_in_companion": true,
+      "instrumentation": "Solo Piano -> Violin -> Flute -> Warm Strings -> Piano",
+      "bytes": 4390483,
+      "sha256": "843dbb5262271127e00384495cc97f3b0d48ab8eb7388a4095479e88b5baea06",
+      "file_total_duration_sec": 274.33,
+      "active_audio_end_sec": 123.97,
+      "active_mean_db": -34.4,
+      "active_peak_db": -14.8,
+      "normalized_gain_db": 10.0,
+      "normalized_gain_linear": 3.1623,
+      "cue_windows": [
+        {
+          "label": "八音盒钢琴与小提琴长笛室内乐对话",
+          "in_sec": 0.0,
+          "out_sec": 74.0
+        },
+        {
+          "label": "弦乐合奏温润呼吸与钢琴回归收尾",
+          "in_sec": 72.0,
+          "out_sec": 123.5
+        }
+      ]
+    },
+    {
+      "id": "track_13_exile_fugue",
+      "filename": "亡灵归途(exile).mp3",
+      "title": "亡灵归途（Exile 巴洛克赋格）",
+      "composer": "yidewen (Sibelius + NotePerformer Original)",
+      "pool": "dramatic_showcase",
+      "is_draft": false,
+      "auto_trigger_in_companion": false,
+      "instrumentation": "Baroque Piano/Harpsichord, String Fugato, Solo Oboe & Low Cello",
+      "bytes": 6816172,
+      "sha256": "4251b1f9ef07512ecb79968d4a712b1cc6229431bb50de03c1bf74369d5f73f8",
+      "file_total_duration_sec": 425.94,
+      "active_audio_end_sec": 423.59,
+      "active_mean_db": -27.7,
+      "active_peak_db": -5.7,
+      "normalized_gain_db": 2.7,
+      "normalized_gain_linear": 1.3646,
+      "cue_windows": [
+        {
+          "label": "哥特钢琴与拨弦引子",
+          "in_sec": 0.0,
+          "out_sec": 62.0
+        },
+        {
+          "label": "四声部弦乐高速赋格对位展示段",
+          "in_sec": 157.0,
+          "out_sec": 190.0
+        },
+        {
+          "label": "独奏双簧管与长笛孤寂吟唱（温和段）",
+          "in_sec": 191.0,
+          "out_sec": 245.0
+        }
+      ]
+    },
+    {
+      "id": "track_02_eden",
+      "filename": "伊甸园.mp3",
+      "title": "伊甸园",
+      "composer": "yidewen (Sibelius + NotePerformer Original)",
+      "pool": "quiet_companion",
+      "is_draft": true,
+      "auto_trigger_in_companion": true,
+      "instrumentation": "Solo Piano & Solo Violin Duet",
+      "bytes": 4781629,
+      "sha256": "5495aad239d057bc180834d0fcfda3fc85fab0398955813a649a87ab010a4d7f",
+      "file_total_duration_sec": 298.78,
+      "active_audio_end_sec": 145.46,
+      "active_mean_db": -32.1,
+      "active_peak_db": -14.6,
+      "normalized_gain_db": 8.6,
+      "normalized_gain_linear": 2.6915,
+      "cue_windows": [
+        {
+          "label": "纯净独奏钢琴叙事引子",
+          "in_sec": 0.0,
+          "out_sec": 41.0
+        },
+        {
+          "label": "小提琴与钢琴室内乐二重奏（前半）",
+          "in_sec": 40.0,
+          "out_sec": 96.0
+        },
+        {
+          "label": "小提琴高音区抒情延展与收束",
+          "in_sec": 95.0,
+          "out_sec": 145.0
+        }
+      ]
+    },
+    {
+      "id": "track_14_unyielding_resistance",
+      "filename": "怒火中烧不屈的反抗.mp3",
+      "title": "怒火中烧·不屈的反抗（手稿）",
+      "composer": "yidewen (Sibelius + NotePerformer Original)",
+      "pool": "dramatic_showcase",
+      "is_draft": true,
+      "auto_trigger_in_companion": false,
+      "instrumentation": "Driving Piano Ostinato & Virtuosic Solo Violin",
+      "bytes": 3511858,
+      "sha256": "9981af7992f540cda1ea0cbdff64e05b76556d283265b7d788dbb9d5317971ae",
+      "file_total_duration_sec": 219.42,
+      "active_audio_end_sec": 49.0,
+      "active_mean_db": -27.1,
+      "active_peak_db": -8.3,
+      "normalized_gain_db": 3.6,
+      "normalized_gain_linear": 1.5136,
+      "cue_windows": [
+        {
+          "label": "钢琴低音急促律动与小提琴抗争主题全段",
+          "in_sec": 0.0,
+          "out_sec": 48.8
+        }
+      ]
+    },
+    {
+      "id": "track_09_interstellar_temple",
+      "filename": "星际进入神庙demo- completed(2).mp3",
+      "title": "星际进入神庙（空间仪式版）",
+      "composer": "yidewen (Sibelius + NotePerformer Original)",
+      "pool": "portal_ritual",
+      "is_draft": false,
+      "auto_trigger_in_companion": true,
+      "instrumentation": "Cathedral Choir, Crystalline Harp/Bell Ostinato & Ambient Beat",
+      "bytes": 6258753,
+      "sha256": "c6c88aa447107e83acd3720d8966b26a041e3f8c8ea40964954048126ef4f1d9",
+      "file_total_duration_sec": 391.17,
+      "active_audio_end_sec": 391.17,
+      "active_mean_db": -11.4,
+      "active_peak_db": 0.0,
+      "normalized_gain_db": -12.1,
+      "normalized_gain_linear": 0.2483,
+      "cue_windows": [
+        {
+          "label": "空灵竖琴钟琴水晶分解和弦（液态玻璃门户专属段）",
+          "in_sec": 101.0,
+          "out_sec": 171.0
+        },
+        {
+          "label": "神庙远景现代律动与飘渺合唱",
+          "in_sec": 228.0,
+          "out_sec": 295.0
+        }
+      ]
+    },
+    {
+      "id": "track_07_future_is_here",
+      "filename": "未来已来.mp3",
+      "title": "未来已来",
+      "composer": "yidewen (Sibelius + NotePerformer Original)",
+      "pool": "quiet_companion",
+      "is_draft": false,
+      "auto_trigger_in_companion": true,
+      "instrumentation": "Minimalist Arpeggio Piano, Solo Violin, Cello & Choir Pad",
+      "bytes": 5804957,
+      "sha256": "5d3915562086b6882be4e7aa4d5a94f8665016fdd3784f263a4362b93535b0f2",
+      "file_total_duration_sec": 362.74,
+      "active_audio_end_sec": 357.65,
+      "active_mean_db": -19.9,
+      "active_peak_db": -0.2,
+      "normalized_gain_db": -3.6,
+      "normalized_gain_linear": 0.6607,
+      "cue_windows": [
+        {
+          "label": "极简主义钢琴涟漪与独奏小提琴破晓",
+          "in_sec": 0.0,
+          "out_sec": 65.0
+        },
+        {
+          "label": "中段大提琴沉思、钢琴分解律动与柔和人声铺底",
+          "in_sec": 119.0,
+          "out_sec": 226.0
+        }
+      ]
+    },
+    {
+      "id": "track_08_gallop_like_wind",
+      "filename": "未来驰骋如风.mp3",
+      "title": "未来驰骋如风",
+      "composer": "yidewen (Sibelius + NotePerformer Original)",
+      "pool": "quiet_companion",
+      "is_draft": true,
+      "auto_trigger_in_companion": true,
+      "instrumentation": "Flowing Piano, Woodwinds & Strings",
+      "bytes": 8266736,
+      "sha256": "77abe55894d4bca9c629bb109b02be7880968472dab8c8dec9fd324131ed4f26",
+      "file_total_duration_sec": 206.64,
+      "active_audio_end_sec": 203.39,
+      "active_mean_db": -24.6,
+      "active_peak_db": -5.2,
+      "normalized_gain_db": 1.1,
+      "normalized_gain_linear": 1.135,
+      "cue_windows": [
+        {
+          "label": "疾风钢琴动机与木管弦乐轻盈穿梭",
+          "in_sec": 0.0,
+          "out_sec": 68.0
+        },
+        {
+          "label": "尾声木管与钢琴静谧回眸收尾",
+          "in_sec": 178.0,
+          "out_sec": 203.0
+        }
+      ]
+    },
+    {
+      "id": "track_04_next_life_for_you",
+      "filename": "来生予你.mp3",
+      "title": "来生予你（弦乐手稿）",
+      "composer": "yidewen (Sibelius + NotePerformer Original)",
+      "pool": "quiet_companion",
+      "is_draft": true,
+      "auto_trigger_in_companion": true,
+      "instrumentation": "Legato String Ensemble & Cello Solo",
+      "bytes": 5005556,
+      "sha256": "e0bfe685782f7c138771f2e2eb36ba5061880ffecec27574a87fe41cba7b6a3b",
+      "file_total_duration_sec": 312.78,
+      "active_audio_end_sec": 56.38,
+      "active_mean_db": -29.0,
+      "active_peak_db": -13.1,
+      "normalized_gain_db": 5.5,
+      "normalized_gain_linear": 1.8836,
+      "cue_windows": [
+        {
+          "label": "温暖弦乐四声部连奏与大提琴独白全段",
+          "in_sec": 0.0,
+          "out_sec": 56.0
+        }
+      ]
+    },
+    {
+      "id": "track_03_bridge_breeze_willow",
+      "filename": "桥头有清风,桥尾衔绿柳.mp3",
+      "title": "桥头有清风，桥尾衔绿柳",
+      "composer": "yidewen (Sibelius + NotePerformer Original)",
+      "pool": "quiet_companion",
+      "is_draft": true,
+      "auto_trigger_in_companion": true,
+      "instrumentation": "Piano, Flute, Harp, Solo Violin & Chamber Strings",
+      "bytes": 5235742,
+      "sha256": "7fffda7dba61635fbe511c4177e0d3107da8dd6169fd62b153461e47b6e72043",
+      "file_total_duration_sec": 327.16,
+      "active_audio_end_sec": 324.43,
+      "active_mean_db": -27.0,
+      "active_peak_db": -7.1,
+      "normalized_gain_db": 3.5,
+      "normalized_gain_linear": 1.4962,
+      "cue_windows": [
+        {
+          "label": "低音钢琴步态与清风长笛竖琴（清透段）",
+          "in_sec": 0.0,
+          "out_sec": 96.0
+        },
+        {
+          "label": "竖琴泛音过渡与钢琴流动织体",
+          "in_sec": 120.0,
+          "out_sec": 161.0
+        },
+        {
+          "label": "独奏小提琴、钢琴与长笛柳影对位（静伴黄金段）",
+          "in_sec": 164.2,
+          "out_sec": 292.0
+        }
+      ]
+    },
+    {
+      "id": "track_11_somniloquy_vocal",
+      "filename": "梦呓.mp3",
+      "title": "梦呓（31s 吟唱小品）",
+      "composer": "yidewen (Sibelius + NotePerformer Original)",
+      "pool": "portal_ritual",
+      "is_draft": true,
+      "auto_trigger_in_companion": true,
+      "instrumentation": "Ethereal Solo Vocalise & Soft Piano",
+      "bytes": 745508,
+      "sha256": "f10bf7c1dbc086c9c88f11455c471f9b5f7fdeaf9752f4efece7a19fd3e99a6e",
+      "file_total_duration_sec": 31.03,
+      "active_audio_end_sec": 25.38,
+      "active_mean_db": -23.0,
+      "active_peak_db": -8.4,
+      "normalized_gain_db": -0.5,
+      "normalized_gain_linear": 0.9441,
+      "cue_windows": [
+        {
+          "label": "轻柔人声吟唱偶发彩蛋",
+          "in_sec": 0.0,
+          "out_sec": 25.2
+        }
+      ]
+    },
+    {
+      "id": "track_15_resting_corner_drum_stem",
+      "filename": "闲暇的拐角resting corner - Drum Set - 2025-11-26 1318.mp3",
+      "title": "闲暇的拐角（Drum Set 纯打击乐分轨）",
+      "composer": "yidewen (Sibelius + NotePerformer Original)",
+      "pool": "stem_archive_only",
+      "is_draft": true,
+      "auto_trigger_in_companion": false,
+      "instrumentation": "Isolated Brushed Kit & Orchestral Percussion Stem",
+      "bytes": 8253162,
+      "sha256": "8a3e1aa1ac26a53a81b8745d3576da66811784e2496e0815f650bb11ac65f7e6",
+      "file_total_duration_sec": 515.75,
+      "active_audio_end_sec": 485.82,
+      "active_mean_db": -19.1,
+      "active_peak_db": 0.0,
+      "normalized_gain_db": -4.4,
+      "normalized_gain_linear": 0.6026,
+      "cue_windows": [
+        {
+          "label": "前段轻柔爵士鼓刷律动（仅手动分轨试听）",
+          "in_sec": 0.0,
+          "out_sec": 51.0
+        }
+      ]
+    },
+    {
+      "id": "track_05_resting_corner",
+      "filename": "闲暇的拐角resting corner.mp3",
+      "title": "闲暇的拐角 Resting Corner",
+      "composer": "yidewen (Sibelius + NotePerformer Original)",
+      "pool": "quiet_companion",
+      "is_draft": false,
+      "auto_trigger_in_companion": true,
+      "instrumentation": "Piano, Brushed Kit, Woodwinds & Full Symphonic Tutti",
+      "bytes": 8278599,
+      "sha256": "5485370251199d75edb997bdf804d095c246e56613a9619a00839b005e79f8f3",
+      "file_total_duration_sec": 517.34,
+      "active_audio_end_sec": 496.49,
+      "active_mean_db": -15.1,
+      "active_peak_db": 0.0,
+      "normalized_gain_db": -8.4,
+      "normalized_gain_linear": 0.3802,
+      "cue_windows": [
+        {
+          "label": "午后街角轻钢琴与大提琴长笛漫步（日常静伴段）",
+          "in_sec": 0.0,
+          "out_sec": 103.0
+        },
+        {
+          "label": "中段轻快钢琴爵士律动间奏",
+          "in_sec": 233.0,
+          "out_sec": 282.0
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 450" width="880" height="450" style="max-width:100%;height:auto;display:block;">
+
+  <defs>
+    <style>
+      .svg-bg { fill: #FAF7F0; stroke: #D8CFC0; stroke-width: 1.5; }
+      .panel { fill: #FFFFFF; stroke: #D4C9B8; stroke-width: 1.2; }
+      .panel-soft { fill: #F3EDE2; stroke: #D4C9B8; stroke-width: 1.2; }
+      .panel-green { fill: #ECF4EE; stroke: #2A6B49; stroke-width: 1.5; }
+      .panel-slate { fill: #EDF2F7; stroke: #2E4D6B; stroke-width: 1.5; }
+      .panel-bronze { fill: #F7EFE4; stroke: #8C5A2B; stroke-width: 1.5; }
+      .panel-rust { fill: #F9ECEA; stroke: #A63A2B; stroke-width: 1.5; }
+      .panel-dark { fill: #26221E; stroke: #26221E; stroke-width: 1.2; }
+      .t-hdr { font-family: 'Noto Serif CJK SC', 'Noto Sans CJK SC', serif; font-size: 17px; font-weight: 700; fill: #1F1D1A; }
+      .t-sub { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12.5px; font-weight: 400; fill: #5C554B; }
+      .t-box-b { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 13.5px; font-weight: 700; fill: #1F1D1A; }
+      .t-box { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12px; font-weight: 400; fill: #4A453E; }
+      .t-mono { font-family: 'Noto Sans Mono CJK SC', monospace; font-size: 11.5px; font-weight: 700; fill: #2E4D6B; }
+      .t-green { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12.5px; font-weight: 700; fill: #21573B; }
+      .t-bronze { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12.5px; font-weight: 700; fill: #73471E; }
+      .t-rust { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 12.5px; font-weight: 700; fill: #912F22; }
+      .t-inv { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 13px; font-weight: 700; fill: #FAF7F0; }
+      .t-inv-s { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 11.5px; font-weight: 400; fill: #DFD7C8; }
+      .line-main { stroke: #5C5346; stroke-width: 1.6; fill: none; }
+      .line-bronze { stroke: #8C5A2B; stroke-width: 1.8; fill: none; }
+      .line-green { stroke: #2A6B49; stroke-width: 1.8; fill: none; }
+      .line-rust { stroke: #A63A2B; stroke-width: 1.8; stroke-dasharray: 5,4; fill: none; }
+      .line-slate { stroke: #2E4D6B; stroke-width: 1.6; fill: none; }
+    </style>
+    <marker id="arr-main" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#5C5346"/>
+    </marker>
+    <marker id="arr-bronze" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#8C5A2B"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2A6B49"/>
+    </marker>
+    <marker id="arr-rust" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#A63A2B"/>
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2E4D6B"/>
+    </marker>
+  </defs>
+
+  <rect x="4" y="4" width="872" height="442" rx="12" class="svg-bg"/>
+  <text x="28" y="36" class="t-hdr">图 5 · Open-Core 开源与商业双轨物理边界及五大工程质量门禁</text>
+  <text x="28" y="56" class="t-sub">个人版物理剥离企业专有治理代码并以 Apache-2.0 纯净开源，双轨版本同源遵循零漂移工程标准</text>
+
+  <rect x="28" y="76" width="398" height="270" rx="10" class="panel-green"/>
+  <text x="44" y="102" class="t-green">玄武 AI 个人版（Apache-2.0 开源净室版）</text>
+  <text x="44" y="122" class="t-mono">xuanwu-personal-solo · v1.0.0</text>
+
+  <rect x="44" y="136" width="366" height="194" rx="7" class="panel"/>
+  <text x="58" y="160" class="t-box-b">单主理人完整认知与防爆底座</text>
+  <text x="58" y="183" class="t-box">· 个人主权记忆仓（PersonVault + Tessera + F0 检索）</text>
+  <text x="58" y="205" class="t-box">· 内置独立端口本地 768 维向量服务（退出自动回收）</text>
+  <text x="58" y="227" class="t-box">· 故障隔离内核 + 异构辅助通道 + 玄武 MCP 扩展槽</text>
+  <text x="58" y="249" class="t-box">· 三步系统钥匙串开箱向导 + 飞书私聊最小权限一键配置</text>
+  <text x="58" y="271" class="t-box">· 原生六舱液态玻璃桌面端（macOS .dmg / Windows .exe）</text>
+  <text x="58" y="295" class="t-green">· 零隐私自包含契约测试集（跨平台开箱即跑全绿）</text>
+  <text x="58" y="316" class="t-mono">· 物理级净室剥离，全仓与提交历史零企业代码残留</text>
+
+  <rect x="454" y="76" width="398" height="270" rx="10" class="panel-slate"/>
+  <text x="470" y="102" class="t-box-b">玄武 AI 企业版（商业闭源组织治理版）</text>
+  <text x="470" y="122" class="t-mono">Xuanwu AI Enterprise · 商业授权许可</text>
+
+  <rect x="470" y="136" width="366" height="194" rx="7" class="panel"/>
+  <text x="484" y="160" class="t-box-b">多成员团队与企业协同治理专有能力</text>
+  <text x="484" y="183" class="t-box">· 多角色组织身份鉴权、部门级权限边界与合规准入</text>
+  <text x="484" y="205" class="t-box">· 跨群共享知识资产的细粒度授权检索与防越权隔离</text>
+  <text x="484" y="227" class="t-box">· 多成员跨群任务派发、进度协同跟进与交付验收闭环</text>
+  <text x="484" y="249" class="t-box">· 管理者视角团队全景周报与跨项目协作负载洞察</text>
+  <text x="484" y="271" class="t-box">· 多机器人职责编排与组织级运行审计看板</text>
+  <text x="484" y="295" class="t-bronze">· 行业定制工作流套件与企业私有化高可用部署支持</text>
+  <text x="484" y="316" class="t-mono">· 端口与数据目录完全物理隔离，支持与个人版同机并存</text>
+
+  <rect x="28" y="360" width="824" height="66" rx="9" class="panel-dark"/>
+  <text x="44" y="384" class="t-inv">同源遵循玄武五大不可变工程质量门禁</text>
+  <text x="44" y="408" class="t-inv-s">门禁 1: 核心契约冻结 | 门禁 2: 零 elif 表驱动 | 门禁 3: 零正则硬编码 | 门禁 4: 系统前缀零漂移 | 门禁 5: 零隐私残留与零 Emoji</text>
+</svg>

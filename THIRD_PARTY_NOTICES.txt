@@ -1,0 +1,33 @@
+XUANWU AI PERSONAL SOLO - THIRD-PARTY SOFTWARE AND MODEL NOTICES
+================================================================
+
+1. Google EmbeddingGemma (`embeddinggemma-300m-qat` GGUF weights)
+   - Note: Model weights are NOT stored in this Apache-2.0 Git repository.
+     When injected into prebuilt desktop installers under `Resources/models/`,
+     use and redistribution of the model weights are governed by the
+     Google Gemma Terms of Use (https://ai.google.dev/gemma/terms).
+
+2. llama.cpp / llama-server
+   - License: MIT License
+   - Copyright (c) 2023-2026 The ggml authors
+   - Source: https://github.com/ggml-org/llama.cpp
+
+3. LXGW WenKai (霞鹜文楷)
+   - License: SIL Open Font License 1.1 (OFL-1.1)
+   - Source: https://github.com/lxgw/LxgwWenKai
+
+4. anime.js
+   - License: MIT License
+   - Source: https://github.com/juliangarnier/anime
+
+5. Three.js
+   - License: MIT License
+   - Source: https://github.com/mrdoob/three.js
+
+6. Tauri v2
+   - License: Apache-2.0 OR MIT
+   - Source: https://github.com/tauri-apps/tauri
+
+7. Original Companion Soundtrack (20 tracks) & Ambience Soundscapes (9 scenes)
+   - Attribution: Anti-Entropy Studio (yidewen)
+   - Bundled for local offline playback inside Xuanwu AI Personal Solo installers.
