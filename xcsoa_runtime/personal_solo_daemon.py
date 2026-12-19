@@ -110,8 +110,10 @@ from xcsoa_runtime.onboarding_config import (
     default_credential_store,
     resolve_dual_model_slots,
 )
+from xcsoa_runtime.model_provider.dual_track_output_pipeline import converge_transitional_status_card
 from xcsoa_runtime.personal_solo_router_and_cards import (
     GLOBAL_CARD_PROTOCOL_REGISTRY,
+    L3_BATCH_CANCEL_CARD_KIND,
     MAX_TOOL_STEPS,
     PERSONAL_PREFS_CARD_KIND,
     PERSONAL_STATIC_TOOLS,
@@ -124,8 +126,11 @@ from xcsoa_runtime.personal_solo_router_and_cards import (
     compute_static_prefix_sha256,
     execute_personal_tool_call,
     is_preference_intent,
+    load_open_personal_reminders,
     should_deliver_interactive_card,
 )
+from xcsoa_runtime.tessera.grammar_manifest import is_schedule_cancel_clear_intent
+from xcsoa_runtime.workspace.business_task_plugin import build_batch_clear_obligations_outcome
 from xcsoa_runtime.platform.platform_paths import XuanwuPlatformPaths
 from xcsoa_runtime.platform.single_instance_lock import SingleInstanceLock
 
@@ -553,6 +558,7 @@ def build_slot_chat_request(
     recalled_clues: list[str] | None = None,
     extra_messages: list[dict[str, Any]] | None = None,
     include_tools: bool = True,
+    tool_choice: str | None = None,
 ) -> dict[str, Any]:
     """Build OpenAI-compatible chat request for FAST or DEEP slot with 0-byte prefix & tools drift."""
     role_key = "DEEP" if str(role or "").upper() == "DEEP" else "FAST"
@@ -581,15 +587,14 @@ def build_slot_chat_request(
     messages.append({"role": "user", "content": tail_user})
     if extra_messages:
         messages.extend(extra_messages)
-    req = build_dashscope_chat_request(
+    return build_dashscope_chat_request(
         route,
         messages,
+        tools=list(PERSONAL_STATIC_TOOLS) if include_tools else None,
         api_key=str(runtime_ctx.get("model_api_key") or ""),
         enable_thinking=slot.get("enable_thinking"),
+        tool_choice=tool_choice,
     )
-    if include_tools:
-        req["payload"]["tools"] = list(PERSONAL_STATIC_TOOLS)
-    return req
 
 
 def _extract_reply_and_reasoning(resp_body: Mapping[str, Any]) -> tuple[str, str, list[dict[str, Any]]]:
@@ -747,7 +752,8 @@ def handle_card_action(
     val = action.get("value") if isinstance(action.get("value"), Mapping) else {}
     form_val = action.get("form_value") if isinstance(action.get("form_value"), Mapping) else {}
     spec = GLOBAL_CARD_PROTOCOL_REGISTRY.resolve(dict(val))
-    if spec is not None and spec.kind == PERSONAL_PREFS_CARD_KIND:
+    registered_kinds = frozenset({PERSONAL_PREFS_CARD_KIND, L3_BATCH_CANCEL_CARD_KIND})
+    if spec is not None and spec.kind in registered_kinds:
         res = spec.handler(
             data_root=runtime_ctx["data_root"],
             action_val=val,
@@ -758,7 +764,7 @@ def handle_card_action(
         if open_mid and res.get("card_patch"):
             patcher = card_patch_fn or _patch_feishu_card
             patcher(str(runtime_ctx.get("feishu_app_id") or ""), str(runtime_ctx.get("feishu_app_secret") or ""), open_mid, res["card_patch"])
-        _append_jsonl_line(store.highlights_path, {"kind": "pref_card_submit", "status": res.get("status"), "ts_ms": _now_ms()})
+        _append_jsonl_line(store.highlights_path, {"kind": spec.kind.lower(), "status": res.get("status"), "ts_ms": _now_ms()})
         return res
     _append_jsonl_line(
         store.highlights_path,
@@ -776,15 +782,16 @@ def _post_slot_with_fallback(
     recalled_clues: list[str],
     extra_messages: list[dict[str, Any]],
     post_fn: Callable[..., tuple[int, dict[str, Any]]],
+    tool_choice: str | None = None,
 ) -> tuple[str, str, int, dict[str, Any]]:
     req_spec = build_slot_chat_request(
-        runtime_ctx, role=role, user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_messages
+        runtime_ctx, role=role, user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_messages, tool_choice=tool_choice
     )
     try:
         status, body = post_fn(req_spec["url"], req_spec["payload"], headers=req_spec["headers"], timeout_s=45.0)
         if role == "DEEP" and status in (404, 429, 503):
             fb = build_slot_chat_request(
-                runtime_ctx, role="FAST", user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_messages
+                runtime_ctx, role="FAST", user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_messages, tool_choice=tool_choice
             )
             fb_status, fb_body = post_fn(fb["url"], fb["payload"], headers=fb["headers"], timeout_s=45.0)
             return "FAST", "DEEP", fb_status, fb_body
@@ -793,7 +800,7 @@ def _post_slot_with_fallback(
         if role != "DEEP":
             raise
         fb = build_slot_chat_request(
-            runtime_ctx, role="FAST", user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_messages
+            runtime_ctx, role="FAST", user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_messages, tool_choice=tool_choice
         )
         fb_status, fb_body = post_fn(fb["url"], fb["payload"], headers=fb["headers"], timeout_s=45.0)
         return "FAST", "DEEP", fb_status, fb_body
@@ -815,8 +822,9 @@ def _run_model_tool_loop(
     reply_text, reasoning = "", ""
     usage: dict[str, Any] = {}
     for step in range(MAX_TOOL_STEPS + 1):
+        step_choice = "none" if step >= MAX_TOOL_STEPS else None
         eff_role, step_fb, _, body = _post_slot_with_fallback(
-            runtime_ctx, role=eff_role, user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_msgs, post_fn=post_fn
+            runtime_ctx, role=eff_role, user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_msgs, post_fn=post_fn, tool_choice=step_choice
         )
         fb_from = fb_from or step_fb
         usage = dict(body.get("usage")) if isinstance(body.get("usage"), Mapping) else usage
@@ -840,6 +848,81 @@ def _run_model_tool_loop(
         "usage": usage,
         "completed_tools": completed_tools,
     }
+
+
+def _handle_solo_schedule_clear_intent(
+    runtime_ctx: Mapping[str, Any],
+    *,
+    sender_open_id: str,
+    message_id: str,
+    user_text: str,
+    reply_fn: Callable[[str, str, str, str], bool],
+    card_reply_fn: Callable[[str, str, str, Mapping[str, Any]], str],
+    card_patch_fn: Callable[[str, str, str, Mapping[str, Any]], bool],
+    status_card_id: str = "",
+) -> dict[str, Any]:
+    app_id = str(runtime_ctx["feishu_app_id"])
+    app_sec = str(runtime_ctx["feishu_app_secret"])
+    reminders = load_open_personal_reminders(runtime_ctx["data_root"])
+    outcome = build_batch_clear_obligations_outcome(
+        user_text=user_text,
+        task_ctx={"issuer_open_id": sender_open_id, "member_id": "mem_owner"},
+        studio_roster=list(runtime_ctx.get("studio_roster") or ()),
+        local_reminders=reminders,
+    )
+    if int(outcome.get("matched_count") or 0) > 0 and isinstance(outcome.get("confirm_card"), dict):
+        if status_card_id:
+            ok, mode = converge_transitional_status_card(
+                status_card_id=status_card_id,
+                patch_fn=lambda cid, c: card_patch_fn(app_id, app_sec, cid, c),
+                answer_text=outcome["answer"],
+                terminal_card=outcome["confirm_card"],
+            )
+            return {"ok": ok, "card_kind": L3_BATCH_CANCEL_CARD_KIND, "delivery_mode": mode, "matched_count": outcome["matched_count"], "answer": outcome["answer"]}
+        mid = card_reply_fn(app_id, app_sec, message_id, outcome["confirm_card"])
+        return {"ok": bool(mid), "card_kind": L3_BATCH_CANCEL_CARD_KIND, "card_message_id": mid, "matched_count": outcome["matched_count"], "answer": outcome["answer"]}
+    if status_card_id:
+        ok, mode = converge_transitional_status_card(
+            status_card_id=status_card_id,
+            patch_fn=lambda cid, c: card_patch_fn(app_id, app_sec, cid, c),
+            answer_text=outcome["answer"],
+        )
+        return {"ok": ok, "matched_count": 0, "delivery_mode": mode, "answer": outcome["answer"]}
+    sent = reply_fn(app_id, app_sec, message_id, outcome["answer"])
+    return {"ok": sent, "matched_count": 0, "delivery_mode": "text", "answer": outcome["answer"]}
+
+
+def _try_dispatch_solo_card_shortcut(
+    runtime_ctx: Mapping[str, Any],
+    *,
+    sender_open_id: str,
+    effective_chat: str,
+    message_id: str,
+    user_text: str,
+    reply_fn: Callable[[str, str, str, str], bool],
+    card_reply_fn: Callable[[str, str, str, Mapping[str, Any]], str],
+    card_patch_fn: Callable[[str, str, str, Mapping[str, Any]], bool],
+) -> dict[str, Any] | None:
+    if is_preference_intent(user_text):
+        card = build_personal_solo_preference_card(
+            owner_open_id=sender_open_id,
+            chat_id=effective_chat,
+            data_root=runtime_ctx["data_root"],
+            hmac_secret=str(runtime_ctx.get("pref_hmac_secret") or PREF_HMAC_DEFAULT),
+        )
+        mid = card_reply_fn(str(runtime_ctx["feishu_app_id"]), str(runtime_ctx["feishu_app_secret"]), message_id, card)
+        return {"ok": bool(mid), "card_kind": PERSONAL_PREFS_CARD_KIND, "card_message_id": mid}
+    if is_schedule_cancel_clear_intent(user_text):
+        return _handle_solo_schedule_clear_intent(
+            runtime_ctx,
+            sender_open_id=sender_open_id,
+            message_id=message_id,
+            user_text=user_text,
+            reply_fn=reply_fn,
+            card_reply_fn=card_reply_fn,
+            card_patch_fn=card_patch_fn,
+        )
+    return None
 
 
 def _handle_p2p_message(
@@ -880,16 +963,21 @@ def _handle_p2p_message(
     )
     if not inserted:
         return {"ok": True, "duplicate": True, "message_id": message_id}
-    if is_preference_intent(user_text):
-        card = build_personal_solo_preference_card(
-            owner_open_id=sender_open_id,
-            chat_id=effective_chat,
-            data_root=runtime_ctx["data_root"],
-            hmac_secret=str(runtime_ctx.get("pref_hmac_secret") or PREF_HMAC_DEFAULT),
-        )
-        sender_card = card_reply_fn or _reply_feishu_card
-        mid = sender_card(str(runtime_ctx["feishu_app_id"]), str(runtime_ctx["feishu_app_secret"]), message_id, card)
-        return {"ok": bool(mid), "card_kind": PERSONAL_PREFS_CARD_KIND, "card_message_id": mid}
+    eff_reply = reply_fn or _reply_feishu_text
+    eff_card_reply = card_reply_fn or _reply_feishu_card
+    eff_card_patch = card_patch_fn or _patch_feishu_card
+    shortcut = _try_dispatch_solo_card_shortcut(
+        runtime_ctx,
+        sender_open_id=sender_open_id,
+        effective_chat=effective_chat,
+        message_id=message_id,
+        user_text=user_text,
+        reply_fn=eff_reply,
+        card_reply_fn=eff_card_reply,
+        card_patch_fn=eff_card_patch,
+    )
+    if shortcut is not None:
+        return shortcut
     return _dispatch_model_and_reply(
         runtime_ctx,
         store,
@@ -900,9 +988,9 @@ def _handle_p2p_message(
         msg_type=msg_type,
         sticky_cache=sticky_cache,
         post_fn=post_fn or _http_post_json,
-        reply_fn=reply_fn or _reply_feishu_text,
-        card_reply_fn=card_reply_fn or _reply_feishu_card,
-        card_patch_fn=card_patch_fn or _patch_feishu_card,
+        reply_fn=eff_reply,
+        card_reply_fn=eff_card_reply,
+        card_patch_fn=eff_card_patch,
     )
 
 
@@ -921,10 +1009,18 @@ def _deliver_final_response(
 ) -> tuple[bool, str]:
     app_id = str(runtime_ctx["feishu_app_id"])
     app_sec = str(runtime_ctx["feishu_app_secret"])
-    if should_deliver_interactive_card(reply_text, model_role=effective_role, used_tools=used_tools):
-        final_card = build_personal_final_card(reply_text, model_role=effective_role, route_reason=route_reason)
-        if status_card_id:
-            return card_patch_fn(app_id, app_sec, status_card_id, final_card), "interactive_patch"
+    use_card = should_deliver_interactive_card(reply_text, model_role=effective_role, used_tools=used_tools)
+    final_card = build_personal_final_card(reply_text, model_role=effective_role, route_reason=route_reason) if use_card else None
+    if status_card_id:
+        return converge_transitional_status_card(
+            status_card_id=status_card_id,
+            patch_fn=lambda cid, c: card_patch_fn(app_id, app_sec, cid, c),
+            answer_text=reply_text,
+            terminal_card=final_card,
+            model_role=effective_role,
+            route_reason=route_reason,
+        )
+    if final_card is not None:
         return bool(card_reply_fn(app_id, app_sec, message_id, final_card)), "interactive_reply"
     return reply_fn(app_id, app_sec, message_id, reply_text), "text"
 

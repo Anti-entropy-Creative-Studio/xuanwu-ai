@@ -4,6 +4,7 @@ live status card, composed card 28KB guard, PERSONAL preference card callback, a
 
 from __future__ import annotations
 
+from contextlib import closing
 import importlib
 import json
 from pathlib import Path
@@ -174,7 +175,7 @@ class TestAutoFastDeepRouterAndFullKernelWiring(unittest.TestCase):
             self.assertEqual(res["fallback_from"], "DEEP")
             self.assertGreaterEqual(len(cards_sent), 1)
             self.assertEqual(cards_sent[0].get("schema"), "2.0")
-            with sqlite3.connect(str(root / "output.sqlite")) as conn:
+            with closing(sqlite3.connect(str(root / "output.sqlite"))) as conn:
                 row = conn.execute("SELECT fallback_from, reasoning_content FROM outputs WHERE message_id='om_t13_fb_1'").fetchone()
                 self.assertEqual(row, ("DEEP", "内部思维链测试"))
 

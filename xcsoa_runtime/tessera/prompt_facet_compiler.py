@@ -301,6 +301,14 @@ def compile_full_foreground_reference_prompt() -> str:
     return get_default_prompt_facet_compiler().compile_full_foreground_reference()
 
 
+def compile_core_frozen_baseline_prompt() -> tuple[str, tuple[str, ...]]:
+    """Compile the unified cross-topic Layer-A core baseline (`00_core_persona_and_output_v2.md`) for Radix KV reuse."""
+    compiler = get_default_prompt_facet_compiler()
+    meta, body = compiler._load_facet("00_core_persona_and_output_v2.md")
+    fid = meta.get("facet_id", "core_persona_and_output_v2")
+    return body, (fid,)
+
+
 def derive_prompt_signals_from_projection(
     config: Any,
     projection: dict[str, Any] | None,

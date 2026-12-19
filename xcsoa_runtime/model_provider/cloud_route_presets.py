@@ -369,6 +369,21 @@ def _probe_preset_auth_safe(
         return "", "invalid_key_file"
 
 
+def _attach_optional_chat_fields(
+    payload: dict[str, Any],
+    *,
+    tools: Sequence[Mapping[str, Any]] | None,
+    enable_thinking: bool | None,
+    tool_choice: str | None,
+) -> None:
+    if tools is not None:
+        payload["tools"] = [dict(t) for t in tools]
+    if tool_choice in ("auto", "none"):
+        payload["tool_choice"] = tool_choice
+    if enable_thinking is not None:
+        payload["enable_thinking"] = bool(enable_thinking)
+
+
 def build_dashscope_chat_request(
     route: ResolvedModelRoute,
     messages: Sequence[Mapping[str, Any]],
@@ -379,6 +394,7 @@ def build_dashscope_chat_request(
     stream: bool = False,
     api_key: str = "",
     enable_thinking: bool | None = None,
+    tool_choice: str | None = None,
 ) -> dict[str, Any]:
     """Build an OpenAI-compatible request without mutating Slot-0 `messages[0]` or `tools`."""
     payload: dict[str, Any] = {
@@ -388,10 +404,7 @@ def build_dashscope_chat_request(
         "max_tokens": int(max_tokens),
         "stream": bool(stream),
     }
-    if tools is not None:
-        payload["tools"] = [dict(t) for t in tools]
-    if enable_thinking is not None:
-        payload["enable_thinking"] = bool(enable_thinking)
+    _attach_optional_chat_fields(payload, tools=tools, enable_thinking=enable_thinking, tool_choice=tool_choice)
     headers = {"Content-Type": "application/json", "User-Agent": "xuanwu-model-router/1.0.44.1"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"

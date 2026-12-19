@@ -37,7 +37,11 @@ from xcsoa_runtime.channels.feishu.personal_preference_card import (
     build_personal_preference_form_card,
     verify_preference_card_token,
 )
-from xcsoa_runtime.channels.feishu.unified_choice_card import build_greyed_out_patch_card
+from xcsoa_runtime.channels.feishu.unified_choice_card import (
+    L3_BATCH_CANCEL_CARD_KIND,
+    build_greyed_out_patch_card,
+    build_l3_batch_cancelled_receipt_card,
+)
 from xcsoa_runtime.workspace.live_status_card_trace import build_schema2_status_trace_card
 
 AUTO_STICKY_WINDOW_MS = 300_000
@@ -519,14 +523,97 @@ def _registry_pref_handler(*, data_root: Path | str, action_val: Mapping[str, An
     )
 
 
+def load_open_personal_reminders(data_root: Path | str) -> list[dict[str, Any]]:
+    todo_path = Path(data_root) / "R3" / "Workspace" / "personal_todos.json"
+    if not todo_path.is_file():
+        return []
+    try:
+        items = json.loads(todo_path.read_text(encoding="utf-8"))
+    except ValueError:
+        return []
+    return [dict(it) for it in items if isinstance(it, dict) and str(it.get("status") or "OPEN").upper() == "OPEN"]
+
+
+def cancel_local_personal_reminder(data_root: Path | str, reminder_id: str) -> bool:
+    todo_path = Path(data_root) / "R3" / "Workspace" / "personal_todos.json"
+    if not todo_path.is_file():
+        return False
+    try:
+        items = json.loads(todo_path.read_text(encoding="utf-8"))
+    except ValueError:
+        return False
+    changed = False
+    for it in items:
+        if isinstance(it, dict) and str(it.get("id") or "") == str(reminder_id):
+            it["status"] = "CANCELLED"
+            changed = True
+    if changed:
+        todo_path.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
+    return changed
+
+
+def consume_batch_cancel_card_action(
+    *,
+    data_root: Path | str,
+    action_val: Mapping[str, Any],
+    form_value: Mapping[str, Any] | None = None,
+    hmac_secret: str = PREF_HMAC_DEFAULT,
+    kernel: Any = None,
+) -> dict[str, Any]:
+    """Execute confirmed or aborted batch schedule/reminder cancellation and return greyed PATCH card."""
+    _ = (form_value, hmac_secret)
+    from xcsoa_runtime.l3.kernel import get_active_l3_kernel
+
+    action_kind = str(action_val.get("action_kind") or "l3_batch_cancel_confirm").strip()
+    if action_kind == "l3_batch_cancel_abort":
+        return {
+            "status": "BATCH_CANCEL_ABORTED",
+            "toast": {"type": "info", "content": "已暂不清除，保持现有提醒与日程不变"},
+            "card_patch": build_l3_batch_cancelled_receipt_card(cancelled_count=0, aborted=True, now_ms=_now_ms()),
+        }
+    eff_kernel = kernel if kernel is not None else get_active_l3_kernel()
+    rem_ids = [str(x).strip() for x in (action_val.get("reminder_ids") or ()) if str(x).strip()]
+    if eff_kernel is not None:
+        click = {
+            "action_kind": "l3_batch_cancel_confirm",
+            "operator_id": str(action_val.get("operator_open_id") or ""),
+            "obligation_ids": list(action_val.get("obligation_ids") or ()),
+            "draft_ids": list(action_val.get("draft_ids") or ()),
+            "reminder_ids": rem_ids,
+            "reminder_cancel_fn": lambda rid: cancel_local_personal_reminder(data_root, rid),
+        }
+        res = eff_kernel.handle_card_action(click)
+        res["toast"] = {"type": "success", "content": str(res.get("toast") or "已全部清除关闭提醒与飞书日程")}
+        return res
+    done_rems = [rid for rid in rem_ids if cancel_local_personal_reminder(data_root, rid)]
+    return {
+        "status": "BATCH_CANCELLED",
+        "cancelled_obligation_ids": [],
+        "cancelled_draft_ids": [],
+        "cancelled_reminder_ids": done_rems,
+        "cancelled_count": len(done_rems),
+        "calendar_cancelled_count": 0,
+        "toast": {"type": "success", "content": f"已全部清除关闭 {len(done_rems)} 项本地提醒"},
+        "card_patch": build_l3_batch_cancelled_receipt_card(cancelled_count=len(done_rems), now_ms=_now_ms()),
+    }
+
+
 def register_personal_solo_card_kinds() -> None:
-    """Register Personal Solo Schema 2.0 preference card into GLOBAL_CARD_PROTOCOL_REGISTRY."""
+    """Register Personal Solo Schema 2.0 preference & batch-cancel cards into GLOBAL_CARD_PROTOCOL_REGISTRY."""
     register_card_kind(
         CardKindSpec(
             kind=PERSONAL_PREFS_CARD_KIND,
             handler=_registry_pref_handler,
             scope_modes=frozenset({"p2p"}),
             fallback_title="个人偏好已锁定保存",
+        )
+    )
+    register_card_kind(
+        CardKindSpec(
+            kind=L3_BATCH_CANCEL_CARD_KIND,
+            handler=consume_batch_cancel_card_action,
+            scope_modes=frozenset({"p2p", "group"}),
+            fallback_title="已全部清除关闭提醒与飞书日程",
         )
     )
 
@@ -537,6 +624,7 @@ __all__ = [
     "AUTO_STICKY_WINDOW_MS",
     "FEISHU_CARD_MAX_UTF8_BYTES",
     "GLOBAL_CARD_PROTOCOL_REGISTRY",
+    "L3_BATCH_CANCEL_CARD_KIND",
     "MAX_TOOL_STEPS",
     "PERSONAL_PREFS_CARD_KIND",
     "PERSONAL_STATIC_TOOLS",
@@ -545,10 +633,13 @@ __all__ = [
     "build_personal_final_card",
     "build_personal_solo_preference_card",
     "build_personal_status_trace_card",
+    "cancel_local_personal_reminder",
     "compute_static_prefix_sha256",
+    "consume_batch_cancel_card_action",
     "consume_solo_preference_card_submit",
     "execute_personal_tool_call",
     "is_preference_intent",
+    "load_open_personal_reminders",
     "register_personal_solo_card_kinds",
     "should_deliver_interactive_card",
 ]

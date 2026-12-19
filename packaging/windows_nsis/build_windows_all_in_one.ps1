@@ -24,7 +24,7 @@ $StageWwwDir = Join-Path $ScriptDir "staging_www"
 $TempPyStage = Join-Path $env:TEMP "xuanwu_personal_py311_stage"
 $DistDir = Join-Path $RepoRoot "desktop\dist_bundles"
 
-Write-Host "[1/6] Staging portable Python 3.11 outside repo and running 9/9 cleanroom contract tests"
+Write-Host "[1/6] Staging portable Python 3.11 outside repo and running 15/15 cleanroom contract tests"
 if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
 if (Test-Path $StageWwwDir) { Remove-Item -Recurse -Force $StageWwwDir }
 if (Test-Path $TempPyStage) { Remove-Item -Recurse -Force $TempPyStage }
@@ -40,7 +40,7 @@ $TempPyExe = Join-Path $TempPyStage "python\python.exe"
 if (-not (Test-Path $TempPyExe)) { throw "PORTABLE_PYTHON_EXE_MISSING:$TempPyExe" }
 & $TempPyExe -m pip install --no-cache-dir --upgrade pip
 if ($LASTEXITCODE -ne 0) { throw "PIP_UPGRADE_FAILED:$LASTEXITCODE" }
-& $TempPyExe -m pip install --no-cache-dir lark-oapi truststore websockets httpx pillow
+& $TempPyExe -m pip install --no-cache-dir lark-oapi truststore websockets httpx pillow tzdata
 if ($LASTEXITCODE -ne 0) { throw "PIP_INSTALL_WHEELS_FAILED:$LASTEXITCODE" }
 
 $env:PYTHONPATH = $RepoRoot

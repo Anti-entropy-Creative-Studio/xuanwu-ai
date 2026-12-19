@@ -1459,7 +1459,12 @@ class L3Kernel:
         ob = self.store.obligation(obligation_id)
         if ob is None:
             return {"status": "OBLIGATION_MISSING", "toast": "该履约事项不存在", "card_patch": None, "async_ticket": None}
-        if operator_open_id != ob.get("leader_open_id"):
+        allowed_cancel = (
+            operator_open_id == ob.get("leader_open_id")
+            or self.is_leader_open_id(operator_open_id)
+            or (operator_open_id == ob.get("assignee_open_id") and _is_private_obligation(ob))
+        )
+        if not allowed_cancel:
             raise PermissionError("L3_CANCEL_OBLIGATION_LEADER_REQUIRED")
         if ob.get("state") == "CANCELLED":
             return {"status": "ALREADY_CANCELLED", "obligation": ob, "toast": "该事项已撤销，无需重复操作",
@@ -1529,6 +1534,204 @@ class L3Kernel:
             "group_board": fx.get("group_board"),
             "toast": staged.get("toast", ""),
             "card_patch": fx["final_card_patch"],
+        }
+
+    def _matches_cancellable_filter(
+        self,
+        row: dict[str, Any],
+        *,
+        operator_open_id: str,
+        assignee_set: frozenset[str],
+        kw_cf: str,
+    ) -> bool:
+        op = str(operator_open_id or "").strip()
+        leader_ok = (not op) or op in (row.get("leader_open_id"), row.get("assignee_open_id")) or self.is_leader_open_id(op)
+        if not leader_ok:
+            return False
+        if assignee_set and str(row.get("assignee_open_id") or "").strip() not in assignee_set:
+            return False
+        if not kw_cf:
+            return True
+        blob = " ".join(str(row.get(k) or "") for k in ("task_title", "playbook_title", "goal", "schedule_brief", "assignee_name")).casefold()
+        return kw_cf in blob
+
+    def _collect_open_drafts(
+        self,
+        *,
+        operator_open_id: str,
+        assignee_set: frozenset[str],
+        kw_cf: str,
+    ) -> list[dict[str, Any]]:
+        snap = self.store.snapshot()
+        closed = frozenset({"COMMITTED", "CANCELLED"})
+        out: list[dict[str, Any]] = []
+        for draft in (snap.get("drafts") or {}).values():
+            st = str(draft.get("status") or "PENDING").upper()
+            if st in closed or st.startswith("CANCELLED"):
+                continue
+            if self._matches_cancellable_filter(draft, operator_open_id=operator_open_id, assignee_set=assignee_set, kw_cf=kw_cf):
+                out.append(dict(draft))
+        return out
+
+    def query_cancellable_obligations(
+        self,
+        *,
+        operator_open_id: str,
+        assignee_open_ids: tuple[str, ...] | list[str] = (),
+        keyword: str = "",
+        include_drafts: bool = True,
+        local_reminders: tuple[dict[str, Any], ...] | list[dict[str, Any]] = (),
+    ) -> dict[str, Any]:
+        """Query all live obligations, pending drafts, and active local reminders eligible for batch cancellation."""
+        assignee_set = frozenset(str(x).strip() for x in (assignee_open_ids or ()) if str(x).strip())
+        kw_cf = str(keyword or "").strip().casefold()
+        live_obs = [
+            dict(ob)
+            for ob in self.store.obligations(states=LIVE_STATES)
+            if self._matches_cancellable_filter(ob, operator_open_id=operator_open_id, assignee_set=assignee_set, kw_cf=kw_cf)
+        ]
+        open_drafts = self._collect_open_drafts(operator_open_id=operator_open_id, assignee_set=assignee_set, kw_cf=kw_cf) if include_drafts else []
+        active_rems = [
+            dict(r) for r in (local_reminders or ())
+            if isinstance(r, dict) and str(r.get("status") or "OPEN").upper() not in ("DONE", "CANCELLED", "CLOSED")
+            and (not kw_cf or kw_cf in str(r.get("title") or "").casefold())
+        ]
+        items = [
+            {
+                "kind": "obligation",
+                "id": ob["obligation_id"],
+                "assignee_open_id": str(ob.get("assignee_open_id") or ""),
+                "assignee_name": self._name(str(ob.get("assignee_open_id") or ""), str(ob.get("assignee_name") or "")),
+                "title": str(ob.get("task_title") or ob.get("playbook_title") or "提醒日程"),
+                "schedule_brief": str(ob.get("schedule_brief") or ob.get("schedule_mode") or ""),
+                "calendar_event_id": str(ob.get("calendar_event_id") or ""),
+            }
+            for ob in live_obs
+        ] + [
+            {
+                "kind": "draft",
+                "id": dr["draft_id"],
+                "assignee_open_id": str(dr.get("assignee_open_id") or ""),
+                "assignee_name": self._name(str(dr.get("assignee_open_id") or ""), str(dr.get("assignee_name") or "")),
+                "title": str(dr.get("task_title") or dr.get("playbook_title") or "待确认草案"),
+                "schedule_brief": str(dr.get("schedule_brief") or "待确认草案"),
+                "calendar_event_id": "",
+            }
+            for dr in open_drafts
+        ] + [
+            {
+                "kind": "local_reminder",
+                "id": str(rem.get("id") or ""),
+                "assignee_open_id": str(operator_open_id or ""),
+                "assignee_name": str(rem.get("assignee_name") or "本人"),
+                "title": str(rem.get("title") or "本地提醒"),
+                "schedule_brief": str(rem.get("due") or "本地待办提醒"),
+                "calendar_event_id": "",
+            }
+            for rem in active_rems
+        ]
+        return {
+            "obligations": live_obs,
+            "drafts": open_drafts,
+            "local_reminders": active_rems,
+            "items": items,
+            "obligation_ids": [ob["obligation_id"] for ob in live_obs],
+            "draft_ids": [dr["draft_id"] for dr in open_drafts],
+            "reminder_ids": [str(rem.get("id") or "") for rem in active_rems if str(rem.get("id") or "")],
+            "total_count": len(items),
+        }
+
+    def _cancel_single_obligation_for_batch(self, ob_id: str, operator_open_id: str, reason: str) -> tuple[bool, bool, str, dict[str, Any]]:
+        res = self.cancel_active_obligation(ob_id, operator_open_id=operator_open_id, reason=reason)
+        st = str(res.get("status") or "")
+        ok = st in ("OBLIGATION_CANCELLED", "ALREADY_CANCELLED")
+        cal = dict(res.get("calendar") or {})
+        cal_ok = cal.get("status") == CAL_CANCELLED
+        ob = res.get("obligation") if isinstance(res.get("obligation"), dict) else {}
+        title = str(ob.get("task_title") or ob.get("playbook_title") or ob_id)
+        return ok, cal_ok, title, cal
+
+    def _cancel_drafts_and_reminders_for_batch(
+        self,
+        draft_ids: tuple[str, ...] | list[str],
+        reminder_ids: tuple[str, ...] | list[str],
+        *,
+        operator_open_id: str,
+        reminder_cancel_fn: Callable[[str], bool] | None,
+    ) -> tuple[list[str], list[str], list[str]]:
+        cancelled_drafts: list[str] = []
+        cancelled_rems: list[str] = []
+        titles: list[str] = []
+        for did in draft_ids or ():
+            dr = self.store.draft(str(did))
+            if dr is not None:
+                self.cancel_draft(str(did), operator_open_id=operator_open_id)
+                cancelled_drafts.append(str(did))
+                titles.append(str(dr.get("task_title") or dr.get("playbook_title") or did))
+        for rid in reminder_ids or ():
+            if callable(reminder_cancel_fn) and reminder_cancel_fn(str(rid)):
+                cancelled_rems.append(str(rid))
+        return cancelled_drafts, cancelled_rems, titles
+
+    def batch_cancel_obligations(
+        self,
+        obligation_ids: tuple[str, ...] | list[str],
+        draft_ids: tuple[str, ...] | list[str] = (),
+        *,
+        operator_open_id: str,
+        reason: str = "USER_BATCH_CLEAR",
+        reminder_ids: tuple[str, ...] | list[str] = (),
+        reminder_cancel_fn: Callable[[str], bool] | None = None,
+    ) -> dict[str, Any]:
+        """Cancel 1..N live obligations (calling calendar_sync_port.cancel_event), open drafts, and local reminders."""
+        from xcsoa_runtime.channels.feishu.unified_choice_card import build_l3_batch_cancelled_receipt_card
+
+        cancelled_obs: list[str] = []
+        cal_cancelled = 0
+        cal_results: list[dict[str, Any]] = []
+        titles: list[str] = []
+        for ob_id in obligation_ids or ():
+            ok, cal_ok, title, cal_res = self._cancel_single_obligation_for_batch(str(ob_id), operator_open_id, reason)
+            if ok:
+                cancelled_obs.append(str(ob_id))
+                titles.append(title)
+            if cal_ok:
+                cal_cancelled += 1
+            if cal_res:
+                cal_results.append(dict(cal_res, obligation_id=str(ob_id)))
+        cancelled_drafts, cancelled_rems, extra_titles = self._cancel_drafts_and_reminders_for_batch(
+            draft_ids, reminder_ids, operator_open_id=operator_open_id, reminder_cancel_fn=reminder_cancel_fn
+        )
+        titles.extend(extra_titles)
+        total_cancelled = len(cancelled_obs) + len(cancelled_drafts) + len(cancelled_rems)
+        card_patch = build_l3_batch_cancelled_receipt_card(
+            cancelled_count=total_cancelled,
+            calendar_cancelled_count=cal_cancelled,
+            cancelled_titles=titles,
+            aborted=False,
+            now_ms=self.clock_ms(),
+        )
+        return {
+            "status": "BATCH_CANCELLED",
+            "cancelled_obligation_ids": cancelled_obs,
+            "cancelled_draft_ids": cancelled_drafts,
+            "cancelled_reminder_ids": cancelled_rems,
+            "cancelled_count": total_cancelled,
+            "calendar_cancelled_count": cal_cancelled,
+            "calendar_results": cal_results,
+            "toast": f"已全部清除关闭 {total_cancelled} 项提醒与飞书日程",
+            "card_patch": card_patch,
+            "async_ticket": None,
+        }
+
+    def _abort_batch_cancel_card(self) -> dict[str, Any]:
+        from xcsoa_runtime.channels.feishu.unified_choice_card import build_l3_batch_cancelled_receipt_card
+
+        return {
+            "status": "BATCH_CANCEL_ABORTED",
+            "toast": "已暂不清除，保持现有提醒与日程不变",
+            "card_patch": build_l3_batch_cancelled_receipt_card(cancelled_count=0, aborted=True, now_ms=self.clock_ms()),
+            "async_ticket": None,
         }
 
     def deduplicate_member_obligations(self, *, operator_open_id: str, assignee_open_id: str = "") -> dict[str, Any]:
@@ -1755,6 +1958,15 @@ class L3Kernel:
             "l3_commit_obligation": lambda: self._stage_commit_fast(str(click.get("draft_id") or ""), form, operator_open_id=op),
             "l3_cancel_draft": lambda: self.cancel_draft(str(click.get("draft_id") or ""), operator_open_id=op),
             "l3_cancel_obligation": lambda: self._stage_cancel_obligation_fast(str(click.get("obligation_id") or ""), operator_open_id=op),
+            "l3_batch_cancel_confirm": lambda: self.batch_cancel_obligations(
+                list(click.get("obligation_ids") or ()),
+                list(click.get("draft_ids") or ()),
+                operator_open_id=op or str(click.get("operator_open_id") or ""),
+                reason=str(click.get("reason") or "USER_BATCH_CLEAR"),
+                reminder_ids=list(click.get("reminder_ids") or ()),
+                reminder_cancel_fn=click.get("reminder_cancel_fn"),
+            ),
+            "l3_batch_cancel_abort": self._abort_batch_cancel_card,
             "l3_refresh_group_board": self._stage_refresh_group_board_fast,
             "l3_member_ack": lambda: self._stage_ack_fast(str(click.get("obligation_id") or ""), operator_open_id=op),
             "l3_leader_approve": lambda: self._stage_review_fast(str(click.get("obligation_id") or ""), approve=True,

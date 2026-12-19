@@ -511,5 +511,14 @@
     "idea_or_spark_regex": "(?:灵感|突然想到|点子|脑洞|构思|设定|架构想法|可以做个|新思路)",
     "emotion_or_milestone_regex": "(?:太爽了|终于搞定|崩溃|吐槽|开心|庆祝|里程碑|上线了|拿下了)",
     "transient_query_constraint_regex": "(?:^(?:预算|改成|换成|降到|升到|调到|控制在)|预算.{0,12}(?:以内|左右|上下|以下)|^(?:主要|顺便).{0,16}给[一二两三四五\\d]+个(?:型号|方案|选项|推荐))"
+  },
+  "schedule_cancel_clear_grammar": {
+    "cancel_action_regex": "(?:清除|清理|取消|关闭|删掉|删除|撤销|停掉|作废|清掉|去掉|移除|不再提醒|停止提醒|不要再提醒|撤掉)",
+    "schedule_target_regex": "(?:日程|提醒|排期|待办|督办|闹钟|之前安排|飞书日程|飞书提醒|履约|定时|课程安排|提醒事项)",
+    "cancel_actions": [
+      "CANCEL_TASK",
+      "CLEAR_OBLIGATIONS",
+      "CANCEL_OBLIGATIONS"
+    ]
   }
 }

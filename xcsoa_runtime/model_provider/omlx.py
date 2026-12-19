@@ -72,7 +72,7 @@ def _request_stage(projection):
     terminal = node in nodes and not any(start == node for start, end in plan['dependencies'])
     return 'map_terminal' if terminal else 'map_step'
 
-def chat_payload(config, system, text, *, tools=None, extra_messages=None, reasoning_effort=None):
+def chat_payload(config, system, text, *, tools=None, extra_messages=None, reasoning_effort=None, tool_choice=None):
     payload = dict(model=config.instance_id, messages=[
         dict(role='system', content=system), dict(role='user', content=text)],
         temperature=config.temperature, max_tokens=config.max_output_tokens,
@@ -86,6 +86,8 @@ def chat_payload(config, system, text, *, tools=None, extra_messages=None, reaso
             payload['messages'] = [dict(role='system', content=system), *list(extra_messages)]
         if tools is not None:
             payload['tools'] = list(tools)
+        if tool_choice in ('auto', 'none'):
+            payload['tool_choice'] = tool_choice
         if reasoning_effort in ('low', 'medium', 'high', 'xhigh') and payload['chat_template_kwargs'].get('enable_thinking'):
             payload['reasoning_effort'] = reasoning_effort
     if config.sampler_by_stage:
@@ -141,7 +143,7 @@ def append_image(payload, native_part):
 
 def with_context(payload, system, text, image=None):
     # Canonical artifacts sort object keys. Rebuild the exact transport order.
-    ordered = {k:payload[k] for k in ('model', 'messages', 'tools', 'temperature', 'max_tokens',
+    ordered = {k:payload[k] for k in ('model', 'messages', 'tools', 'tool_choice', 'temperature', 'max_tokens',
                'chat_template_kwargs', 'stream', 'stream_options', 'thinking_budget', *_SAMPLERS,
                'reasoning_effort') if k in payload}
     if is_dual_track_payload(payload):
@@ -218,6 +220,10 @@ def dual_track_view(payload):
         keys.add('tools')
         if type(payload['tools']) is not list:
             raise ValueError('OMLX_DUAL_TRACK_TOOLS')
+    if 'tool_choice' in payload:
+        keys.add('tool_choice')
+        if payload['tool_choice'] not in ('auto', 'none'):
+            raise ValueError('OMLX_DUAL_TRACK_TOOL_CHOICE')
     if 'thinking_budget' in payload:
         keys.add('thinking_budget')
         if type(payload['thinking_budget']) is not int or not 0 <= payload['thinking_budget'] <= payload['max_tokens']:
@@ -259,6 +265,7 @@ def dual_track_view(payload):
         model=payload['model'],
         messages=msgs,
         tools=list(payload.get('tools') or ()),
+        tool_choice=payload.get('tool_choice'),
         messages_sha256=_digest(msgs),
         tools_sha256=_digest(payload.get('tools') or []),
         image_part=image_part,

@@ -538,15 +538,60 @@ def _select_turn_reasoning_effort(role, proj: dict) -> str:
     return _REASONING_EFFORT_TABLE[(is_map, is_deep, has_obs)]
 
 
+def _build_static_session_tools_envelope(proj, unlocked):
+    from xcsoa_runtime.workspace.triage_desk_protocol import build_desk_tools_for_drawers
+
+    speaker_ct = str((proj.get('speaker') or {}).get('conversation_type') or 'p2p') if isinstance(proj.get('speaker'), dict) else 'p2p'
+    tools = build_desk_tools_for_drawers(
+        unlocked,
+        include_extended=True,
+        active_member_names=_active_roster_member_names(proj),
+        edition_mode=proj.get('_edition_mode'),
+        chat_type=speaker_ct,
+    )
+    try:
+        from xcsoa_ext_public_web_kb.host_bridge import append_active_public_web_tools
+        tools = append_active_public_web_tools(
+            tools,
+            work_id=proj.get('work_id'),
+            work_revision=proj.get('revision'),
+            frozen_tool_names=proj.get('_public_web_tool_names'),
+        )
+    except ImportError:
+        pass
+    try:
+        from xcsoa_ext_overwatch.turn_decorator import append_active_overwatch_tools
+        tools = append_active_overwatch_tools(
+            tools,
+            work_id=proj.get('work_id'),
+            work_revision=proj.get('revision'),
+            frozen_tool_names=proj.get('_overwatch_tool_names'),
+        )
+    except ImportError:
+        pass
+    return tools
+
+
+def _resolve_frozen_session_tools(proj, unlocked):
+    frozen = proj.get('_frozen_session_tools')
+    if isinstance(frozen, list) and frozen:
+        return [copy.deepcopy(t) for t in frozen]
+    return _build_static_session_tools_envelope(proj, unlocked)
+
+
 def expected_text_payload(config, system, projection):
     """L2's entire expected native text input; P3 independently builds its body."""
     if getattr(config, 'wire_mode', 'LEGACY_EXACT') == 'QWEN_NATIVE_DUAL_TRACK_V1':
         from xcsoa_runtime.model_provider import omlx
         from xcsoa_runtime.tessera.context_chain_compiler import compile_1d_linear_messages
+        from xcsoa_runtime.tessera.prompt_facet_compiler import (
+            compile_core_frozen_baseline_prompt,
+            compile_dynamic_dual_track_system_prompt,
+            merge_l3_tail_delta_for_unfrozen_prefix,
+        )
+        from xcsoa_runtime.tessera.plugin_bus import render_unlocked_drawer_tail_guides
         from xcsoa_runtime.workspace.triage_desk_protocol import (
-            QWEN_DUAL_TRACK_STATIC_SYSTEM_PROMPT,
             active_tool_names_from_schemas,
-            build_desk_tools_for_drawers,
             format_active_map_progress,
             infer_unlocked_drawers,
             render_work_ledger_header,
@@ -556,38 +601,13 @@ def expected_text_payload(config, system, projection):
         unlocked = infer_unlocked_drawers(proj.get('_unlocked_drawers'), proj.get('schemas'))
         from xcsoa_runtime.tessera.agentloop_injection_state_machine import compute_auto_unlocked_drawers_for_projection
         unlocked = compute_auto_unlocked_drawers_for_projection(proj, proj, unlocked, config=config)
-        _speaker_ct = str((proj.get('speaker') or {}).get('conversation_type') or 'p2p') if isinstance(proj.get('speaker'), dict) else 'p2p'
-        tools = build_desk_tools_for_drawers(
-            unlocked,
-            include_extended=True,
-            active_member_names=_active_roster_member_names(proj),
-            edition_mode=proj.get('_edition_mode'),
-            chat_type=_speaker_ct,
-        )
-        try:
-            from xcsoa_ext_public_web_kb.host_bridge import append_active_public_web_tools
-            tools = append_active_public_web_tools(
-                tools,
-                work_id=proj.get('work_id'),
-                work_revision=proj.get('revision'),
-                frozen_tool_names=proj.get('_public_web_tool_names'),
-            )
-        except ImportError:
-            pass
-        try:
-            from xcsoa_ext_overwatch.turn_decorator import append_active_overwatch_tools
-            tools = append_active_overwatch_tools(
-                tools,
-                work_id=proj.get('work_id'),
-                work_revision=proj.get('revision'),
-                frozen_tool_names=proj.get('_overwatch_tool_names'),
-            )
-        except ImportError:
-            pass
-        if proj.get('_force_final_synthesis'):
-            tools = []
-        from xcsoa_runtime.tessera.prompt_facet_compiler import compile_dynamic_dual_track_system_prompt
-        from xcsoa_runtime.tessera.plugin_bus import render_unlocked_drawer_tail_guides
+        tools = _resolve_frozen_session_tools(proj, unlocked)
+        force_synth = bool(proj.get('_force_final_synthesis'))
+        tool_choice = 'none' if force_synth else None
+        if not proj.get('_frozen_session_system_prompt'):
+            base_sys, base_facets = compile_core_frozen_baseline_prompt()
+            proj['_frozen_session_system_prompt'] = base_sys
+            proj['_frozen_session_facets'] = list(base_facets)
         _dyn_compiled = compile_dynamic_dual_track_system_prompt(config, proj, unlocked)
         static_sys = _dyn_compiled['system_prompt']
         _computed_tail_delta = ''
@@ -598,7 +618,6 @@ def expected_text_payload(config, system, projection):
                 already_in_system_facets=set(_dyn_compiled.get('model_exposed_facets') or ()),
             )
             _computed_tail_delta = "\n\n".join(x for x in (_facet_delta, _drawer_delta) if x)
-        from xcsoa_runtime.tessera.prompt_facet_compiler import merge_l3_tail_delta_for_unfrozen_prefix
         _computed_tail_delta = merge_l3_tail_delta_for_unfrozen_prefix(proj, _dyn_compiled, _computed_tail_delta)
         ledger = ''
         if proj.get('work_id'):
@@ -636,7 +655,7 @@ def expected_text_payload(config, system, projection):
                 completed_badges=completed_badges,
                 work_memories=wm_names,
                 pinned_handles=list(proj.get('_pinned_handles') or ()),
-                active_tool_names=active_tool_names_from_schemas(tools),
+                active_tool_names=active_tool_names_from_schemas([] if force_synth else tools),
                 active_plan_summary=map_summary,
                 active_context_id=str(proj.get('_active_context_id') or ''),
                 folded_context_ids=list(proj.get('_folded_context_ids') or ()),
@@ -659,7 +678,7 @@ def expected_text_payload(config, system, projection):
         effort = _select_turn_reasoning_effort(getattr(config, 'configured_role', None), proj)
         return omlx.chat_payload(
             config, static_sys, extra_msgs[-1]['content'],
-            tools=tools, extra_messages=extra_msgs, reasoning_effort=effort,
+            tools=tools, extra_messages=extra_msgs, reasoning_effort=effort, tool_choice=tool_choice,
         )
     from xcsoa_runtime.model_provider.wire_adapter import configured_wire
     return configured_wire(getattr(config, 'backend', None)).text_payload(config, system, canonical(projection))
@@ -1404,14 +1423,15 @@ class ContextCompiler:
             ):
                 projection['_symmetric_speaker_header'] = True
             if not work.get('_frozen_session_system_prompt'):
-                from xcsoa_runtime.tessera.prompt_facet_compiler import compile_dynamic_dual_track_system_prompt as _cdsp_init
-                _init_proj = dict(projection)
-                _init_proj.pop('_dual_track_turn_steps', None)
-                _init_res = _cdsp_init(None, _init_proj, ())
-                work['_frozen_session_system_prompt'] = _init_res['system_prompt']
-                work['_frozen_session_facets'] = list(_init_res.get('system_prompt_facets') or _init_res['model_exposed_facets'])
+                from xcsoa_runtime.tessera.prompt_facet_compiler import compile_core_frozen_baseline_prompt as _ccfbp
+                _base_sys, _base_facets = _ccfbp()
+                work['_frozen_session_system_prompt'] = _base_sys
+                work['_frozen_session_facets'] = list(_base_facets)
             projection['_frozen_session_system_prompt'] = str(work['_frozen_session_system_prompt'])
             projection['_frozen_session_facets'] = list(work['_frozen_session_facets'])
+            if not work.get('_frozen_session_tools'):
+                work['_frozen_session_tools'] = _build_static_session_tools_envelope(projection, projection.get('_unlocked_drawers') or ())
+            projection['_frozen_session_tools'] = copy.deepcopy(work['_frozen_session_tools'])
         _copy_v1034_tail_hooks(work, projection)
         _apply_v1039_injection_and_quote_hooks(work, projection)
         try:
@@ -2327,7 +2347,7 @@ def _lock_v1042_session_anchor_and_step0_prefetch(controller, work, projection):
     from xcsoa_runtime.tessera.session_prefix_cache_compiler import build_or_reuse_session_anchor
     scope_store = _ensure_controller_scope_anchor_store(controller, work, projection)
     anchor = build_or_reuse_session_anchor(
-        projection, work=work, scope_anchor_store=scope_store, eager_turn1=(scope_store is not None),
+        projection, work=work, scope_anchor_store=scope_store, eager_turn1=True,
     )
     if isinstance(anchor, dict):
         projection['_frozen_session_anchor_v1'] = copy.deepcopy(anchor)

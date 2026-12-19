@@ -309,6 +309,64 @@ class RosterSlotBinder:
         status = BIND_STATUS_SELF_REMINDER if is_self else BIND_STATUS_BOUND_UNIQUE
         return SlotBindResult(status, record=best, raw_query=query, reason="ROSTER_TABLE_EXACT")
 
+    def _dedup_records_ordered(self, items: list[MemberSlotRecord]) -> list[MemberSlotRecord]:
+        out: list[MemberSlotRecord] = []
+        seen: set[str] = set()
+        for rec in items:
+            key = rec.open_id or rec.internal_member_id or rec.canonical_name.casefold()
+            if key and key not in seen:
+                seen.add(key)
+                out.append(rec)
+        return out
+
+    def _collect_explicit_assignees(self, raw_assignees: Any) -> list[MemberSlotRecord]:
+        tokens: list[str] = []
+        if isinstance(raw_assignees, str):
+            tokens = [t.strip() for t in re.split(r"[,，、;；和与及\s]+", raw_assignees) if t.strip()]
+        if isinstance(raw_assignees, (list, tuple, set)):
+            tokens = [str(x or "").strip() for x in raw_assignees if str(x or "").strip()]
+        found: list[MemberSlotRecord] = []
+        for tok in tokens:
+            best, _ = _select_unique_person(self._lookup_raw_records(tok))
+            if best is not None:
+                found.append(best)
+        return self._dedup_records_ordered(found)
+
+    def _scan_text_mentioned_records(self, user_text: str) -> list[MemberSlotRecord]:
+        text_cf = str(user_text or "").casefold()
+        if not text_cf:
+            return []
+        hits: list[tuple[int, int, MemberSlotRecord]] = []
+        for alias in sorted(self.name_index.keys(), key=len, reverse=True):
+            pos = text_cf.find(alias)
+            if len(alias) < 2 or pos < 0:
+                continue
+            best, _ = _select_unique_person(self.name_index[alias])
+            if best is not None:
+                hits.append((pos, -len(alias), best))
+        hits.sort(key=lambda item: (item[0], item[1]))
+        return self._dedup_records_ordered([item[2] for item in hits])
+
+    def bind_all_mentioned(
+        self,
+        user_text: str,
+        raw_assignees: Any = None,
+        *,
+        issuer_member_id: str = "",
+        issuer_open_id: str = "",
+        default_owner_if_solo: bool = True,
+    ) -> list[MemberSlotRecord]:
+        """Resolve 1..N target members mentioned in a single command (defaults to owner in solo mode)."""
+        merged = self._dedup_records_ordered(
+            [*self._collect_explicit_assignees(raw_assignees), *self._scan_text_mentioned_records(user_text)]
+        )
+        if merged:
+            return merged
+        if default_owner_if_solo and self.is_single_member_issuer(issuer_member_id, issuer_open_id):
+            iss = self.resolve_issuer(issuer_member_id, issuer_open_id)
+            return [iss] if iss is not None else []
+        return []
+
 
 def _topic_discriminator(playbook_id: str, slot_topic: str) -> str:
     t = str(slot_topic or "").strip()

@@ -616,7 +616,9 @@ def _fast_patch_done_after_visible_reply(
     )
     from xcsoa_runtime.workspace.hold_recovery_and_retry import has_active_pending_redeliver
     has_cur_redeliver = has_active_pending_redeliver(work, cur_rev)
-    if work.get("task_interaction_context") or has_cur_redeliver or work.get("_controlled_document_exports") or has_cur_exports:
+    last_dec = (work.get("decision_history") or (None,))[-1]
+    has_pending_task_card = isinstance(last_dec, dict) and isinstance(last_dec.get("task_interaction"), dict) and not last_dec.get("display_card")
+    if has_pending_task_card or has_cur_redeliver or work.get("_controlled_document_exports") or has_cur_exports:
         return
     try:
         from integration.business_b.run_file_delivery import requested_revision

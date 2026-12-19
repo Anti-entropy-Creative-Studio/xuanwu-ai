@@ -472,6 +472,106 @@ def _build_missing_time_clarify_prompt(staged: dict[str, Any]) -> str:
     )
 
 
+def _is_cancel_schedule_turn(dec: dict[str, Any], user_text: str) -> bool:
+    from xcsoa_runtime.tessera.grammar_manifest import is_cancel_schedule_action, is_schedule_cancel_clear_intent
+
+    ti = dec.get("task_interaction") if isinstance(dec.get("task_interaction"), dict) else {}
+    if is_cancel_schedule_action(ti.get("action")) or bool(dec.get("_pending_batch_cancel_request")):
+        return True
+    return is_schedule_cancel_clear_intent(user_text)
+
+
+def _purge_pending_time_clarify_state(live_work: dict[str, Any]) -> None:
+    from xcsoa_runtime.l3.slot_state_machine import L3ObligationSlotMachine, SLOT_AWAITING_TIME_CLARIFY
+
+    live_work.pop("_pending_l3_time_clarify_slot", None)
+    live_work.pop("_staged_l3_slot_payload", None)
+    sm = L3ObligationSlotMachine(live_work)
+    stale_keys = [k for k, v in list(sm.slots.items()) if isinstance(v, dict) and v.get("state") == SLOT_AWAITING_TIME_CLARIFY]
+    for k in stale_keys:
+        sm.slots.pop(k, None)
+
+
+def _apply_schedule_cancel_clear_turn(
+    dec: dict[str, Any],
+    proj: dict[str, Any],
+    live_work: dict[str, Any],
+    wrev: int,
+    user_text: str,
+) -> None:
+    from xcsoa_runtime.workspace.business_task_plugin import build_batch_clear_obligations_outcome
+
+    _purge_pending_time_clarify_state(live_work)
+    t_ctx, roster = _resolve_task_ctx_and_roster(proj, live_work)
+    raw_req = dec.pop("_pending_batch_cancel_request", None) or (dec.get("task_interaction") if isinstance(dec.get("task_interaction"), dict) else {})
+    outcome = build_batch_clear_obligations_outcome(
+        user_text=user_text,
+        raw_draft=raw_req if isinstance(raw_req, dict) else {},
+        task_ctx=t_ctx,
+        studio_roster=roster,
+    )
+    dec.pop("task_proposal_memory", None)
+    dec["answer"] = str(outcome["answer"])
+    if int(outcome.get("matched_count") or 0) > 0 and isinstance(outcome.get("confirm_card"), dict):
+        dec["display_card"] = outcome["confirm_card"]
+        live_work["_pending_batch_cancel_card"] = dict(outcome, work_revision=int(wrev))
+        live_work["_terminal_status_card_summary"] = f"已定位 {outcome['matched_count']} 项待清除提醒与日程，等待点击确认"
+        return
+    dec.pop("task_interaction", None)
+    dec.pop("display_card", None)
+    live_work.pop("_pending_batch_cancel_card", None)
+    live_work["_terminal_status_card_summary"] = str(outcome["answer"])[:120]
+
+
+def _build_compact_terminal_convergence_card(
+    *,
+    answer_text: str,
+    separate_action_card_emitted: bool,
+    model_role: str,
+    route_reason: str,
+) -> dict[str, Any]:
+    from xcsoa_runtime.channels.feishu.composed_card import enforce_card_byte_limit, render_composed_card
+
+    clean_text = str(answer_text or "").strip() or "已完成本轮处理。"
+    if separate_action_card_emitted:
+        card = {
+            "schema": "2.0",
+            "header": {"template": "grey", "title": {"tag": "plain_text", "content": "已生成操作确认卡"}},
+            "body": {"elements": [{"tag": "markdown", "content": clean_text[:600]}]},
+        }
+        return enforce_card_byte_limit(card, fallback_title="已生成操作确认卡")
+    meta = f"模式：{model_role}" + (f" · 路由：{route_reason}" if route_reason else "")
+    return render_composed_card(
+        {"title": "玄武 AI · 回复结论", "elements": [{"type": "summary", "label": "运行路由", "value": meta}]},
+        clean_text[:15000],
+    )
+
+
+def converge_transitional_status_card(
+    *,
+    status_card_id: str,
+    patch_fn: Any,
+    answer_text: str,
+    terminal_card: dict[str, Any] | None = None,
+    separate_action_card_emitted: bool = False,
+    model_role: str = "DEEP",
+    route_reason: str = "",
+) -> tuple[bool, str]:
+    """Guarantee any emitted transitional thinking status card is PATCH-converged in-place on every terminal exit."""
+    if not str(status_card_id or "").strip() or not callable(patch_fn):
+        return False, "no_status_card"
+    if isinstance(terminal_card, dict) and not separate_action_card_emitted:
+        return bool(patch_fn(status_card_id, terminal_card)), "patched_terminal_card"
+    fallback = _build_compact_terminal_convergence_card(
+        answer_text=answer_text,
+        separate_action_card_emitted=separate_action_card_emitted,
+        model_role=model_role,
+        route_reason=route_reason,
+    )
+    mode = "patched_compact_summary" if separate_action_card_emitted else "patched_text_card"
+    return bool(patch_fn(status_card_id, fallback)), mode
+
+
 def _apply_l3_time_clarify_or_merge(
     dec: dict[str, Any],
     proj: dict[str, Any],
@@ -479,7 +579,7 @@ def _apply_l3_time_clarify_or_merge(
     wrev: int,
     extract_user_txt_fn: Any,
 ) -> None:
-    """Hold premature L3 card when time is unspecified; merge next-turn time reply into pre-filled commit card."""
+    """Hold premature L3 card when time is unspecified; orthogonal hard gate routes cancel/clear turns directly."""
     if not isinstance(live_work, dict) or dec.get("kind") != "final":
         return
     from xcsoa_runtime.l3.composable_state_machine import text_has_explicit_time_signal
@@ -489,9 +589,12 @@ def _apply_l3_time_clarify_or_merge(
         L3ObligationSlotMachine,
         SLOT_AWAITING_TIME_CLARIFY,
     )
+    u_txt = str(extract_user_txt_fn(proj, live_work, wrev) or "").strip()
+    if _is_cancel_schedule_turn(dec, u_txt):
+        _apply_schedule_cancel_clear_turn(dec, proj, live_work, wrev, u_txt)
+        return
     if get_active_l3_kernel() is None:
         return
-    u_txt = str(extract_user_txt_fn(proj, live_work, wrev) or "").strip()
     pending = live_work.get("_pending_l3_time_clarify_slot")
     if isinstance(pending, dict) and int(pending.get("revision") or 0) < int(wrev) and text_has_explicit_time_signal(u_txt):
         cur_staged = live_work.get("_staged_l3_slot_payload")

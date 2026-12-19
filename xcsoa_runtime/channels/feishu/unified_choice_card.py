@@ -467,6 +467,16 @@ def build_morning_top4_card_request(
     }
 
 
+def _safe_shanghai_tz() -> Any:
+    from datetime import timedelta, timezone
+    from zoneinfo import ZoneInfo
+
+    try:
+        return ZoneInfo("Asia/Shanghai")
+    except Exception:
+        return timezone(timedelta(hours=8))
+
+
 def build_greyed_out_patch_card(
     *,
     original_title: str,
@@ -477,11 +487,10 @@ def build_greyed_out_patch_card(
 ) -> dict[str, Any]:
     """Build Schema 2.0 CARD_PATCH / WS callback card replacing buttons with completed status line."""
     from datetime import datetime
-    from zoneinfo import ZoneInfo
     import time as _time
 
     ms = now_ms if isinstance(now_ms, int) and now_ms > 0 else int(_time.time() * 1000)
-    hhmm = datetime.fromtimestamp(ms / 1000, ZoneInfo("Asia/Shanghai")).strftime("%H:%M")
+    hhmm = datetime.fromtimestamp(ms / 1000, _safe_shanghai_tz()).strftime("%H:%M")
     elements: list[dict[str, Any]] = []
     clean_body = str(body_text or "").strip()
     if clean_body:
@@ -1143,3 +1152,97 @@ def build_feedback_supplement_form(*, work_id: str, work_revision: int, outbox_i
     ]
     return {"tag": "form", "name": "feedback_detail_form",
             "elements": [schema2_input("feedback_supplement", placeholder=placeholder, max_length=1000), *buttons]}
+
+
+L3_BATCH_CANCEL_CARD_KIND = "L3_BATCH_CANCEL_OBLIGATIONS"
+
+
+def _format_batch_cancel_item_line(idx: int, item: dict[str, Any]) -> str:
+    who = str(item.get("assignee_name") or item.get("target_name") or "本人").strip()
+    title = str(item.get("title") or item.get("task_title") or item.get("playbook_title") or "提醒日程").strip()
+    sched = str(item.get("schedule_brief") or item.get("schedule_mode") or "活跃提醒").strip()
+    has_cal = bool(str(item.get("calendar_event_id") or "").strip())
+    cal_tag = "已关联飞书日历（将同步删除）" if has_cal else "仅本地督办/提醒（将同步停止）"
+    return f"{idx}. **{who}** ｜ {title} ｜ 原定：{sched} ｜ {cal_tag}"
+
+
+def build_l3_batch_cancel_confirm_card(
+    *,
+    items: list[dict[str, Any]],
+    obligation_ids: list[str] | tuple[str, ...],
+    draft_ids: list[str] | tuple[str, ...] = (),
+    reminder_ids: list[str] | tuple[str, ...] = (),
+    operator_open_id: str = "",
+    target_names: list[str] | tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """Build Schema 2.0 batch schedule/reminder clear confirmation card (sole primary button, zero emoji)."""
+    ob_ids = [str(x).strip() for x in obligation_ids if str(x).strip()]
+    dr_ids = [str(x).strip() for x in draft_ids if str(x).strip()]
+    rem_ids = [str(x).strip() for x in reminder_ids if str(x).strip()]
+    total = len(ob_ids) + len(dr_ids) + len(rem_ids)
+    who_line = "、".join([str(n).strip() for n in target_names if str(n).strip()]) or "相关成员"
+    detail_rows = [_format_batch_cancel_item_line(i + 1, row) for i, row in enumerate(items[:20])]
+    if len(items) > 20:
+        detail_rows.append(f"... 另有 {len(items) - 20} 项活跃提醒与日程将一并清除关闭。")
+    intro = "\n".join([
+        f"已检索到 **{who_line}** 名下共 **{total}** 项待清除的活跃提醒与日程：",
+        "",
+        *(detail_rows or ["- 共计待清除活跃事项"]),
+        "",
+        "点击下方确认按钮后，将立即调用飞书日历删除接口并停止后续督办提醒：",
+    ])
+    base_val = {
+        "kind": L3_BATCH_CANCEL_CARD_KIND,
+        "obligation_ids": ob_ids,
+        "draft_ids": dr_ids,
+        "reminder_ids": rem_ids,
+        "operator_open_id": str(operator_open_id or "").strip(),
+    }
+    btn_confirm = schema2_callback_button(
+        "确认全部清除关闭",
+        primary=True,
+        value=dict(base_val, action_kind="l3_batch_cancel_confirm"),
+    )
+    btn_abort = schema2_callback_button(
+        "暂不清除",
+        primary=False,
+        value=dict(base_val, action_kind="l3_batch_cancel_abort"),
+    )
+    return build_schema2_form_card(
+        title=f"批量清除飞书提醒与日程确认（共 {total} 项）",
+        intro_markdown=intro,
+        form_name="l3_batch_cancel_confirm",
+        fields=[],
+        buttons=[],
+        template="orange",
+        extra_elements=[btn_confirm, btn_abort],
+    )
+
+
+def build_l3_batch_cancelled_receipt_card(
+    *,
+    cancelled_count: int,
+    calendar_cancelled_count: int = 0,
+    cancelled_titles: list[str] | tuple[str, ...] = (),
+    aborted: bool = False,
+    now_ms: int | None = None,
+) -> dict[str, Any]:
+    """Build greyed read-only Schema 2.0 PATCH receipt after batch cancel confirmation or abort."""
+    if aborted:
+        return build_greyed_out_patch_card(
+            original_title="已暂不清除提醒与飞书日程",
+            chosen_label="暂不清除（保持现有提醒与日程不变）",
+            now_ms=now_ms,
+            template="grey",
+        )
+    summary = f"已全部清除关闭 {int(cancelled_count)} 项提醒与飞书日程"
+    cal_note = f"（其中 {int(calendar_cancelled_count)} 项已同步删除飞书日历日程）" if int(calendar_cancelled_count) > 0 else "（已停止全部本地督办与定时提醒）"
+    titles_txt = "；".join([str(t).strip() for t in cancelled_titles[:12] if str(t).strip()])
+    body = f"{summary}{cal_note}" + (f"\n已清除清单：{titles_txt}" if titles_txt else "")
+    return build_greyed_out_patch_card(
+        original_title=summary,
+        chosen_label=summary,
+        body_text=body,
+        now_ms=now_ms,
+        template="grey",
+    )

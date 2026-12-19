@@ -317,7 +317,7 @@ def build_or_reuse_session_anchor(
     *,
     work: dict[str, Any] | None = None,
     scope_anchor_store: dict[tuple[str, str], dict[str, Any]] | None = None,
-    eager_turn1: bool = False,
+    eager_turn1: bool = True,
 ) -> dict[str, Any] | None:
     """Lock immutable Layer B `[Session Anchor Context]` per `(scope_id, epoch_id)` from Turn 1 & across recycled Works."""
     scope_id, epoch_id = _resolve_epoch_and_scope(projection)

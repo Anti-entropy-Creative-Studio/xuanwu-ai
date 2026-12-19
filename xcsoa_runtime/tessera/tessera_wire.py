@@ -52,7 +52,7 @@ def validate_qwen_dual_track_payload(payload, *, backend='omlx', image_part=None
     if type(payload) is not dict:
         raise ContextHold('DUAL_TRACK_PAYLOAD_OBJECT_REQUIRED')
     allowed_keys = {
-        'model', 'messages', 'tools', 'temperature', 'max_tokens',
+        'model', 'messages', 'tools', 'tool_choice', 'temperature', 'max_tokens',
         'chat_template_kwargs', 'stream', 'stream_options', 'thinking_budget',
         'reasoning_effort', 'top_p', 'top_k', 'min_p', 'presence_penalty',
         'frequency_penalty', 'repetition_penalty', 'seed',
@@ -76,6 +76,8 @@ def validate_qwen_dual_track_payload(payload, *, backend='omlx', image_part=None
     if 'tools' in payload and payload['tools'] is not None:
         if type(payload['tools']) is not list:
             raise ContextHold('DUAL_TRACK_TOOLS_TYPE')
+    if 'tool_choice' in payload and payload['tool_choice'] not in ('auto', 'none'):
+        raise ContextHold('DUAL_TRACK_TOOL_CHOICE_INVALID')
     if 'chat_template_kwargs' in payload:
         ctk = payload['chat_template_kwargs']
         if type(ctk) is not dict or set(ctk) - {'enable_thinking', 'preserve_thinking', 'reasoning_effort'}:

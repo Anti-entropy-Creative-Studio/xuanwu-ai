@@ -864,13 +864,34 @@ def _build_card_propose_redeliver_file(ctx: DualTrackNormalizeContext, handle: s
     return _adapt_card_propose_redeliver(ctx, handle, ctx.args.get("expected_slot"))
 
 
+def _build_card_propose_cancel_obligations(ctx: DualTrackNormalizeContext, handle: str) -> dict[str, Any]:
+    del handle
+    extract_json = ctx.helpers["extract_json_object_from_text"]
+    obs_refs = list(dict.fromkeys(ctx.visible_observation_refs))
+    raw_draft = ctx.args.get("task_draft")
+    parsed_arg = extract_json(raw_draft) if isinstance(raw_draft, str) else raw_draft
+    draft_dict = dict(parsed_arg) if isinstance(parsed_arg, dict) else {}
+    draft_dict.setdefault("action", "CLEAR_OBLIGATIONS")
+    return {
+        "kind": "final",
+        "answer": ctx.md or "正在检索待清除的活跃飞书提醒与日程…",
+        "observation_refs": obs_refs,
+        "task_interaction": draft_dict,
+        "_pending_batch_cancel_request": draft_dict,
+    }
+
+
 def _build_card_propose_task_or_reminder(ctx: DualTrackNormalizeContext, handle: str) -> dict[str, Any]:
+    from xcsoa_runtime.tessera.grammar_manifest import is_cancel_schedule_action
+
     extract_json = ctx.helpers["extract_json_object_from_text"]
     pending_ans = ctx.helpers["TASK_PROPOSAL_PENDING_CONFIRM_ANSWER"]
     obs_refs = list(dict.fromkeys(ctx.visible_observation_refs))
     raw_draft = ctx.args.get("task_draft")
     parsed_arg = extract_json(raw_draft) if isinstance(raw_draft, str) else raw_draft
     if isinstance(parsed_arg, dict) and parsed_arg:
+        if is_cancel_schedule_action(parsed_arg.get("action")):
+            return _build_card_propose_cancel_obligations(ctx, handle)
         tagged = dict(parsed_arg, _from_card_propose=True)
         return {"kind": "final", "answer": pending_ans, "observation_refs": obs_refs, "_inline_task_draft": tagged}
     if handle:
@@ -912,6 +933,7 @@ CARD_PROPOSE_KIND_BUILDERS: dict[str, Callable[[DualTrackNormalizeContext, str],
     "CLARIFY_CHOICE": _build_card_propose_clarify_choice,
     "REDELIVER_FILE": _build_card_propose_redeliver_file,
     "TASK_OR_REMINDER": _build_card_propose_task_or_reminder,
+    "CANCEL_OBLIGATIONS": _build_card_propose_cancel_obligations,
     "ARCHIVE_DRAFT": _build_card_propose_archive_draft,
     "PERSONAL_PREFERENCES_FORM": _build_card_propose_personal_preferences,
 }

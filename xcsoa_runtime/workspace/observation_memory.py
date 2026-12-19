@@ -20,10 +20,23 @@ import threading
 import time
 from typing import Any, Callable
 
-from xcsoa_ext_overwatch.minhash_lsh import (
-    compute_minhash128_and_lsh16x8,
-    estimate_minhash_jaccard,
-)
+try:
+    from xcsoa_ext_overwatch.minhash_lsh import (
+        compute_minhash128_and_lsh16x8,
+        estimate_minhash_jaccard,
+    )
+except ImportError:
+    def compute_minhash128_and_lsh16x8(text: str) -> tuple[tuple[int, ...], tuple[str, ...]]:
+        clean = str(text or "").strip().lower()
+        shingles = {clean[i : i + 3] for i in range(max(1, len(clean) - 2))} if clean else {""}
+        sig = tuple(sorted(int(hashlib.blake2b(s.encode("utf-8"), digest_size=4).hexdigest(), 16) for s in shingles)[:16])
+        bands = tuple(hashlib.blake2b(f"{idx}:{v}".encode("utf-8"), digest_size=4).hexdigest() for idx, v in enumerate(sig))
+        return sig, bands
+
+    def estimate_minhash_jaccard(sig_a: tuple[int, ...] | list[int], sig_b: tuple[int, ...] | list[int]) -> float:
+        sa, sb = set(sig_a or ()), set(sig_b or ())
+        union = len(sa | sb)
+        return (len(sa & sb) / union) if union else 0.0
 
 
 ALLOWED_OBSERVATION_SOURCES = frozenset({

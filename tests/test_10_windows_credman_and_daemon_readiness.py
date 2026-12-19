@@ -6,6 +6,7 @@ from __future__ import annotations
 import ast
 import ctypes
 import importlib
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
@@ -224,9 +225,9 @@ class TestWindowsCredmanAndDaemonReadiness(unittest.TestCase):
             self.assertEqual(len(seen_requests), 1)
 
             # Verify L1 ledger.db, output.sqlite, 64-shard lineage & billing, and card callback.
-            with sqlite3.connect(str(root / "ledger.db")) as conn:
+            with closing(sqlite3.connect(str(root / "ledger.db"))) as conn:
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0], 2)
-            with sqlite3.connect(str(root / "output.sqlite")) as conn:
+            with closing(sqlite3.connect(str(root / "output.sqlite"))) as conn:
                 self.assertEqual(conn.execute("SELECT cached_tokens FROM outputs").fetchone()[0], 96)
             self.assertTrue(list((root / "R3/Workspace/Shards/lineage_index").glob("shard_*.jsonl")))
             self.assertTrue(list((root / "R3/Workspace/Shards/token_bills").glob("shard_*.jsonl")))

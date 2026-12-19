@@ -46,10 +46,16 @@ from xcsoa_runtime.memory.personal_memory_md import (
 )
 from xcsoa_runtime.workspace.highlight_memory_pool import list_context_epochs, resolve_scope_episodic_root
 from xcsoa_runtime.workspace.important_focus_bridge import mark_important_via_workspace_tool
-from xcsoa_runtime.workspace.growth_and_progress_reports import (
-    GrowthReportHostPort,
-    emit_pending_growth_report_card,
-)
+try:
+    from xcsoa_runtime.workspace.growth_and_progress_reports import (
+        GrowthReportHostPort,
+        emit_pending_growth_report_card,
+    )
+except ImportError:
+    GrowthReportHostPort = None  # type: ignore[assignment,misc]
+
+    def emit_pending_growth_report_card(*_args: Any, **_kwargs: Any) -> dict[str, Any] | None:
+        return None
 from xcsoa_runtime.workspace.observation_memory import ObservationMemory
 
 STATE_TRIGGERS_RESULT_TYPE = "StateTriggerReceipt"

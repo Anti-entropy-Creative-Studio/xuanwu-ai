@@ -531,10 +531,11 @@ def render_enriched_stage_text(stage: str, *, work: Any = None, default_text: st
         return f"已完成前 {step_no} 步取证（最近：{cur_tool}），正在等待模型回答。"
 
     if stage == "DONE":
+        custom_summary = str(work.get("_terminal_status_card_summary") or "").strip() if isinstance(work, dict) else ""
         tools = [_RAW_ID_OR_PATH_RE.sub("", str(t)).strip() for t in (trace.get("tools") or ()) if str(t).strip()]
         if not tools:
-            return default_text
-        lines = ["思考完成。", f"• 调用工具：{' → '.join(tools)}"]
+            return custom_summary or default_text
+        lines = [custom_summary or "已完成处理。", f"• 调用工具：{' → '.join(tools)}"]
         all_files = _format_files_inline(list(trace.get("files") or ()), max_show=3)
         if all_files:
             lines.append(f"• 读取文件：{all_files}")

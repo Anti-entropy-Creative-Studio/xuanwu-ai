@@ -6,15 +6,29 @@ contract and keeping every function well below R03 Gate 2 (`<= 35` AST branches)
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 import re
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from xcsoa_runtime.tessera.grammar_manifest import get_compiled_pattern, get_grammar_section
+from xcsoa_runtime.tessera.grammar_manifest import (
+    get_compiled_pattern,
+    get_grammar_section,
+    is_cancel_schedule_action,
+    is_schedule_cancel_clear_intent,
+)
 
 
 TASK_PROPOSAL_PENDING_CONFIRM_ANSWER = "已整理好任务/提醒草案，请点击下方卡片确认后发出："
+NO_ACTIVE_OBLIGATIONS_TO_CLEAR_ANSWER = "当前未查到待清除的活跃飞书提醒或日程（均已关闭或未创建）。"
+BATCH_CLEAR_CONFIRM_ANSWER = "已检索到待清除的活跃飞书提醒与日程，请点击下方卡片确认后统一清除关闭："
+
+
+def _safe_zoneinfo(tz_name: str = "Asia/Shanghai") -> Any:
+    try:
+        return ZoneInfo(str(tz_name or "Asia/Shanghai").strip() or "Asia/Shanghai")
+    except Exception:
+        return timezone(timedelta(hours=8))
 
 
 def strip_account_suffix(name: str) -> str:
@@ -255,7 +269,7 @@ def looks_like_task_interaction_draft(obj: Any) -> bool:
     """Return True when a parsed JSON dict looks like a task/reminder/calendar interaction payload."""
     if not isinstance(obj, dict) or not obj:
         return False
-    if obj.get("action") in ("PROPOSE", "RESCHEDULE", "CANCEL_TASK", "PROGRESS", "BLOCK", "EXTENSION_REQUEST", "SUBMIT", "VIEW_TASK"):
+    if obj.get("action") in ("PROPOSE", "RESCHEDULE", "CANCEL_TASK", "CLEAR_OBLIGATIONS", "CANCEL_OBLIGATIONS", "PROGRESS", "BLOCK", "EXTENSION_REQUEST", "SUBMIT", "VIEW_TASK"):
         return True
     task_markers = (
         "assignee_member_id", "assignee", "assignee_name", "target_member", "member_name",
@@ -267,8 +281,23 @@ def looks_like_task_interaction_draft(obj: Any) -> bool:
     return bool(isinstance(obj.get("title"), str) and isinstance(obj.get("objective"), str))
 
 
-def _normalize_non_propose_task_action(action: str, src: dict[str, Any], tz_obj: ZoneInfo) -> dict[str, Any] | None:
-    if action in ("RESCHEDULE", "CANCEL_TASK"):
+def _normalize_cancel_or_clear_action(action: str, src: dict[str, Any]) -> dict[str, Any]:
+    out_ch: dict[str, Any] = {"action": action}
+    for key in ("task_id", "keyword", "assignee_name", "target_member"):
+        val = str(src.get(key) or "").strip()
+        if val:
+            out_ch[key] = val
+    for list_key in ("target_members", "obligation_ids", "draft_ids"):
+        raw_val = src.get(list_key)
+        if isinstance(raw_val, (list, tuple)) and raw_val:
+            out_ch[list_key] = [str(x).strip() for x in raw_val if str(x).strip()]
+    return out_ch
+
+
+def _normalize_non_propose_task_action(action: str, src: dict[str, Any], tz_obj: Any) -> dict[str, Any] | None:
+    if is_cancel_schedule_action(action):
+        return _normalize_cancel_or_clear_action(action, src)
+    if action == "RESCHEDULE":
         out_ch: dict[str, Any] = {"action": action}
         if src.get("task_id"):
             out_ch["task_id"] = str(src["task_id"]).strip()
@@ -277,7 +306,7 @@ def _normalize_non_propose_task_action(action: str, src: dict[str, Any], tz_obj:
                 out_ch["revision"] = int(src["revision"])
             except (TypeError, ValueError):
                 pass
-        if action == "RESCHEDULE" and src.get("due_at"):
+        if src.get("due_at"):
             raw_due = str(src["due_at"]).strip()
             if len(raw_due) == 10:
                 try:
@@ -432,11 +461,10 @@ def normalize_task_interaction_draft(
     ctx = task_ctx if isinstance(task_ctx, dict) else {}
     src = dict(raw) if isinstance(raw, dict) else {}
     action = str(src.get("action") or "PROPOSE").strip().upper()
+    if action == "PROPOSE" and is_schedule_cancel_clear_intent(user_text):
+        return _normalize_cancel_or_clear_action("CLEAR_OBLIGATIONS", src)
     tz_name = str(src.get("timezone") or ctx.get("timezone") or "Asia/Shanghai").strip()
-    try:
-        tz_obj = ZoneInfo(tz_name)
-    except Exception:
-        tz_name, tz_obj = "Asia/Shanghai", ZoneInfo("Asia/Shanghai")
+    tz_obj = _safe_zoneinfo(tz_name)
 
     non_propose = _normalize_non_propose_task_action(action, src, tz_obj)
     if non_propose is not None:
@@ -625,7 +653,7 @@ def _extract_initial_standard_hint(src: dict[str, Any]) -> str:
 
 
 def _resolve_ref_now_ms(ctx: dict[str, Any]) -> int | None:
-    iso_s = coerce_aware_iso(ctx.get("local_now_iso"), ZoneInfo(str(ctx.get("timezone") or "Asia/Shanghai")))
+    iso_s = coerce_aware_iso(ctx.get("local_now_iso"), _safe_zoneinfo(str(ctx.get("timezone") or "Asia/Shanghai")))
     return int(datetime.fromisoformat(iso_s).timestamp() * 1000) if iso_s else None
 
 
@@ -655,7 +683,10 @@ def build_staged_l3_slot_payload(
     work_revision: int,
 ) -> dict[str, Any] | None:
     """Pure WP-1/WP-2/v1.0.33.12 slot staging builder: resolves human name & composable L3 spec with 0 network I/O."""
-    if not isinstance(src, dict) or str(src.get("action") or "PROPOSE").strip().upper() != "PROPOSE":
+    if not isinstance(src, dict):
+        return None
+    action = str(src.get("action") or "PROPOSE").strip().upper()
+    if is_cancel_schedule_action(action) or action != "PROPOSE" or is_schedule_cancel_clear_intent(user_text):
         return None
     from xcsoa_runtime.l3.composable_state_machine import (
         TOPOLOGY_DAILY_RECURRING,
@@ -814,8 +845,102 @@ def delegate_obligation_draft_to_l3(
 def enforce_unapproved_task_proposal_answer(dec: dict[str, Any], *, is_task_followup: bool = False) -> dict[str, Any]:
     """Host-level hard guard: unapproved TASK_OR_REMINDER proposals never emit premature-sent claims."""
     if isinstance(dec, dict) and dec.get("kind") == "final" and isinstance(dec.get("task_interaction"), dict) and not is_task_followup:
-        dec["answer"] = TASK_PROPOSAL_PENDING_CONFIRM_ANSWER
+        act = str(dec["task_interaction"].get("action") or "PROPOSE").strip().upper()
+        if not is_cancel_schedule_action(act):
+            dec["answer"] = TASK_PROPOSAL_PENDING_CONFIRM_ANSWER
     return dec
+
+
+def _collect_cancel_raw_targets(raw_draft: dict[str, Any] | None) -> list[str]:
+    if not isinstance(raw_draft, dict):
+        return []
+    out: list[str] = []
+    for k in ("target_members", "assignee_names", "assignees"):
+        val = raw_draft.get(k)
+        if isinstance(val, (list, tuple)):
+            out.extend(str(x).strip() for x in val if str(x).strip())
+    for k in ("assignee_name", "assignee_member_id", "assignee", "target_member", "member_name"):
+        val = str(raw_draft.get(k) or "").strip()
+        if val:
+            out.append(val)
+    return out
+
+
+def build_batch_clear_obligations_outcome(
+    *,
+    user_text: str,
+    raw_draft: dict[str, Any] | None = None,
+    task_ctx: dict[str, Any] | None = None,
+    studio_roster: list[dict[str, Any]] | None = None,
+    kernel: Any = None,
+    local_reminders: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+) -> dict[str, Any]:
+    """Resolve 1..N target members, query active cancellable obligations, and build 0-hit text or Schema 2.0 confirm card."""
+    from xcsoa_runtime.channels.feishu.unified_choice_card import build_l3_batch_cancel_confirm_card
+    from xcsoa_runtime.l3.kernel import get_active_l3_kernel
+    from xcsoa_runtime.l3.slot_state_machine import RosterSlotBinder
+
+    ctx = task_ctx if isinstance(task_ctx, dict) else {}
+    issuer_id = str(ctx.get("member_id") or "").strip()
+    operator_open_id = resolve_feishu_open_id(issuer_id, task_ctx=ctx, studio_roster=studio_roster, is_issuer=True)
+    binder = RosterSlotBinder(studio_roster, task_ctx=ctx)
+    targets = binder.bind_all_mentioned(
+        user_text,
+        raw_assignees=_collect_cancel_raw_targets(raw_draft),
+        issuer_member_id=issuer_id,
+        issuer_open_id=operator_open_id,
+    )
+    target_open_ids = tuple(rec.open_id for rec in targets if rec.open_id)
+    target_names = [rec.canonical_name for rec in targets if rec.canonical_name]
+    eff_kernel = kernel if kernel is not None else get_active_l3_kernel()
+    kw = str((raw_draft or {}).get("keyword") or "").strip()
+    if eff_kernel is None:
+        return {
+            "matched_count": 0,
+            "answer": NO_ACTIVE_OBLIGATIONS_TO_CLEAR_ANSWER,
+            "confirm_card": None,
+            "target_members": [r.as_dict() for r in targets],
+            "obligation_ids": [],
+            "draft_ids": [],
+            "reminder_ids": [],
+            "items": [],
+        }
+    queried = eff_kernel.query_cancellable_obligations(
+        operator_open_id=operator_open_id,
+        assignee_open_ids=target_open_ids,
+        keyword=kw,
+        include_drafts=True,
+        local_reminders=local_reminders,
+    )
+    if int(queried.get("total_count") or 0) <= 0:
+        return {
+            "matched_count": 0,
+            "answer": NO_ACTIVE_OBLIGATIONS_TO_CLEAR_ANSWER,
+            "confirm_card": None,
+            "target_members": [r.as_dict() for r in targets],
+            "obligation_ids": [],
+            "draft_ids": [],
+            "reminder_ids": [],
+            "items": [],
+        }
+    card = build_l3_batch_cancel_confirm_card(
+        items=queried["items"],
+        obligation_ids=queried["obligation_ids"],
+        draft_ids=queried["draft_ids"],
+        reminder_ids=queried["reminder_ids"],
+        operator_open_id=operator_open_id,
+        target_names=target_names,
+    )
+    return {
+        "matched_count": int(queried["total_count"]),
+        "answer": BATCH_CLEAR_CONFIRM_ANSWER,
+        "confirm_card": card,
+        "target_members": [r.as_dict() for r in targets],
+        "obligation_ids": queried["obligation_ids"],
+        "draft_ids": queried["draft_ids"],
+        "reminder_ids": queried["reminder_ids"],
+        "items": queried["items"],
+    }
 
 
 def normalize_task_draft_for_interaction(

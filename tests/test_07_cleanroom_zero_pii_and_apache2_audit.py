@@ -85,6 +85,8 @@ STAGE5_NEW_PY_FILES: tuple[str, ...] = (
     "tests/test_11_static_css_glass_video206_and_ipc_parity.py",
     "tests/test_12_upgrade_cleanup_and_overlay_version_guard.py",
     "tests/test_13_auto_fast_deep_router_and_full_kernel_wiring.py",
+    "tests/test_14_batch_schedule_clear_and_status_card_convergence.py",
+    "tests/test_15_prefix_kv_cache_zero_mutation_across_steps_and_turns.py",
 )
 
 STAGE5_ZERO_ELSE_IF_FILES: tuple[str, ...] = (
@@ -146,7 +148,7 @@ class TestCleanroomZeroPiiAndApache2Audit(unittest.TestCase):
             self.assertFalse((REPO_ROOT / bad).exists(), f"FORBIDDEN_PATH:{bad}")
         self.assertEqual(list(REPO_ROOT.rglob("*.gguf")), [])
         test_files = sorted((REPO_ROOT / "tests").glob("test_*.py"))
-        self.assertEqual(len(test_files), 13)
+        self.assertEqual(len(test_files), 15)
         wp_pdf = REPO_ROOT / "docs/whitepaper/玄武_AI_技术白皮书_公开脱敏版_v1.1_final.pdf"
         self.assertTrue(wp_pdf.is_file() and wp_pdf.stat().st_size > 100_000)
         svgs = sorted((REPO_ROOT / "docs/whitepaper").glob("*.svg"))

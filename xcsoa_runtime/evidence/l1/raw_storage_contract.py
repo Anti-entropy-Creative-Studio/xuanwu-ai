@@ -76,7 +76,7 @@ from xcsoa_runtime.channels.feishu.message_resources.feishu_models import valida
 
 MAX_FILE_BYTES = 100 * 1024 * 1024  # 100 MB Feishu official resource limit
 
-_O_DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW
+_O_DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
 
 # --- published-read policy (W6.1) -------------------------------------------
 # Only states a reader may serve. PROMOTED_TO_EVIDENCE and SHARED_OBSERVED are
