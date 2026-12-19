@@ -57,6 +57,51 @@ const MODEL_PRESETS = {
 
 const SINGLE_DEVICE_NOTICE =
   '同一飞书 App ID 请勿在两台电脑同时开启，以免飞书官方 WebSocket 网关对消息做随机负载均衡分流导致丢消息。';
+const FEISHU_TENANT_21001_NOTICE =
+  '重要提示：请使用飞书「团队/企业组织」身份创建自建应用；豆包关联账号或部分个人身份飞书号会触发飞书平台策略（错误码 21001：可收消息但禁止机器人发回复），只需在飞书免费新建一个团队组织即可正常收发。';
+
+function extractOutboundAlert(payload) {
+  const doc = payload && typeof payload === 'object' ? payload : {};
+  const daemon = doc.daemon && typeof doc.daemon === 'object' ? doc.daemon : {};
+  const errObj = (doc.last_outbound_error && typeof doc.last_outbound_error === 'object')
+    ? doc.last_outbound_error
+    : ((daemon.last_outbound_error && typeof daemon.last_outbound_error === 'object') ? daemon.last_outbound_error : null);
+  if (errObj && (errObj.code || errObj.human_hint)) {
+    return {
+      code: String(errObj.code || 'UNKNOWN'),
+      stage: String(errObj.stage || 'reply'),
+      status: String(errObj.status || 'DENIED_POLICY'),
+      logId: String(errObj.log_id || 'NONE'),
+      humanHint: String(errObj.human_hint || FEISHU_TENANT_21001_NOTICE)
+    };
+  }
+  const stopCode = String(daemon.outbound_error_code || '').trim();
+  if (stopCode) {
+    return {
+      code: stopCode,
+      stage: 'startup_token_probe',
+      status: 'DENIED_POLICY',
+      logId: 'NONE',
+      humanHint: String(daemon.last_error || FEISHU_TENANT_21001_NOTICE)
+    };
+  }
+  return null;
+}
+
+function detectStep3OutboundAlert(feishuDetail, handshakeDetail, outboundError) {
+  if (outboundError && outboundError.code) return outboundError;
+  const combined = `${String(feishuDetail || '')} ${String(handshakeDetail || '')}`;
+  if (combined.includes('21001')) {
+    return {
+      code: '21001',
+      stage: 'startup_token_probe',
+      status: 'DENIED_POLICY',
+      logId: 'NONE',
+      humanHint: FEISHU_TENANT_21001_NOTICE
+    };
+  }
+  return null;
+}
 
 function esc(s) {
   return String(s == null ? '' : s)
@@ -116,6 +161,7 @@ export function initPersonalOnboardingWizard() {
     resetStatus: '',
     embedding: { ok: false, dim: 0, endpoint: 'http://127.0.0.1:11234/v1/embeddings', detail: '等待检测本地 768 维向量服务...' },
     handshake: { attempted: false, ready: false, detail: '尚未启动本地飞书长连接握手' },
+    outboundError: null,
     selfcheck: {
       ran: false,
       allOk: false,
@@ -225,6 +271,15 @@ export function initPersonalOnboardingWizard() {
       ubtn.addEventListener('click', () => updaterApi.open());
       host.appendChild(ubtn);
     }
+    if (!document.getElementById('xwOutboundAlertBar')) {
+      const abtn = document.createElement('button');
+      abtn.id = 'xwOutboundAlertBar';
+      abtn.type = 'button';
+      abtn.className = 'xw-outbound-alert-bar is-hidden';
+      abtn.hidden = true;
+      abtn.addEventListener('click', () => openOutboundAlertGuide());
+      host.appendChild(abtn);
+    }
     const ladderOnboardBtn = document.getElementById('ladderOpenOnboardingBtn');
     if (ladderOnboardBtn && !ladderOnboardBtn.dataset.xwBound) {
       ladderOnboardBtn.dataset.xwBound = '1';
@@ -242,7 +297,7 @@ export function initPersonalOnboardingWizard() {
     busy: false,
     channel: 'stable',
     githubRepo: 'Anti-entropy-Creative-Studio/xuanwu-ai',
-    currentVersion: '1.0.1-personal-solo',
+    currentVersion: '1.0.2-personal-solo',
     latestVersion: '',
     activeTag: 'builtin',
     previousTag: '',
@@ -586,6 +641,65 @@ export function initPersonalOnboardingWizard() {
     `;
   }
 
+  function renderConnectOutboundCard() {
+    const host = document.querySelector('#subpageOverlay .sp-canvas-body') || document.querySelector('#subpageOverlay .sp-shell-body');
+    const existing = document.getElementById('xwConnectOutboundAlertCard');
+    const err = state.outboundError;
+    if (!err) {
+      if (existing) existing.remove();
+      return;
+    }
+    if (!host) return;
+    const card = existing || document.createElement('div');
+    card.id = 'xwConnectOutboundAlertCard';
+    card.className = 'xw-connect-outbound-card';
+    card.innerHTML = `
+      <div><strong>已生成回复，飞书未授权发送（错误码 ${esc(err.code)}）</strong></div>
+      <div style="margin-top:4px;">${esc(err.humanHint)}</div>
+      <div style="margin-top:4px;font-size:11.5px;opacity:0.8;">阶段：${esc(err.stage)} · 状态：${esc(err.status)} · log_id：${esc(err.logId)}</div>
+    `;
+    if (!existing) host.insertBefore(card, host.firstChild);
+  }
+
+  function syncOutboundAlertDom() {
+    const bar = document.getElementById('xwOutboundAlertBar');
+    const err = state.outboundError;
+    if (bar) {
+      if (err) {
+        bar.hidden = false;
+        bar.classList.remove('is-hidden');
+        bar.innerHTML = `<span class="xw-outbound-alert-dot"></span><span>已生成回复，飞书未授权发送（错误码 ${esc(err.code)}）· 请点击查看连接舱排障指引</span>`;
+        bar.title = err.humanHint;
+      }
+      if (!err) {
+        bar.hidden = true;
+        bar.classList.add('is-hidden');
+      }
+    }
+    renderConnectOutboundCard();
+  }
+
+  function openOutboundAlertGuide() {
+    const connectNode = document.querySelector('[data-subpage-id="connect"], [data-module-id="connect"]');
+    if (connectNode && typeof connectNode.click === 'function') {
+      connectNode.click();
+      window.setTimeout(() => renderConnectOutboundCard(), 280);
+      return;
+    }
+    open(3);
+  }
+
+  async function refreshOutboundAlertState() {
+    try {
+      const res = await XuanwuHostTransport.request('connectState', { scope: 'feishu' });
+      const data = res && res.ok ? res.data : null;
+      state.outboundError = extractOutboundAlert(data);
+      syncOutboundAlertDom();
+      if (state.open && state.step === 3) render();
+    } catch (_) {}
+    return state.outboundError;
+  }
+
   function renderStep2() {
     const hsDotClass = state.handshake.ready ? 'is-ok' : (state.handshake.attempted ? 'is-err' : '');
     return `
@@ -609,6 +723,7 @@ export function initPersonalOnboardingWizard() {
             ${state.copiedPerms ? '已复制飞书最小权限 JSON' : '一键复制飞书最小权限 JSON'}
           </button>
         </div>
+        <div id="xwObFeishuTenantNotice" class="xw-ob-amber-alert">${esc(FEISHU_TENANT_21001_NOTICE)}</div>
         <div class="xw-ob-row">
           <label class="xw-ob-field">
             <span>飞书自建应用 App ID</span>
@@ -650,11 +765,16 @@ export function initPersonalOnboardingWizard() {
         </div>
       `)
       .join('');
+    const alertInfo = detectStep3OutboundAlert(s.feishu.detail, state.handshake.detail, state.outboundError);
+    const alertHtml = alertInfo
+      ? `<div id="xwObStep3OutboundAlert" class="xw-ob-amber-alert"><strong>飞书出站令牌拦截提醒（错误码 ${esc(alertInfo.code)}）：</strong>${esc(alertInfo.humanHint)}</div>`
+      : '';
     const checkBtnClass = state.selfcheck.allOk ? 'xw-ob-btn-soft' : 'xw-ob-btn-primary';
     const checkBtnLabel = state.selfcheck.ran ? '重新自检' : '开始全链路自检';
     return `
       <div class="xw-ob-panel">
         <div class="xw-ob-checklist">${cards}</div>
+        ${alertHtml}
         <div class="xw-ob-status-box">
           <span>自检四项全绿后将自动写入 <code>onboarding_completed.json</code> 并平滑交接后台飞书守护进程。</span>
           <button id="xwObRunSelfCheckBtn" type="button" class="${checkBtnClass}">${checkBtnLabel}</button>
@@ -839,6 +959,8 @@ export function initPersonalOnboardingWizard() {
   mountReopenButton();
   window.setTimeout(() => { void updaterApi.check(true); }, 1800);
   window.setTimeout(() => { void syncHostOnboardingState(); }, 650);
+  window.setTimeout(() => { void refreshOutboundAlertState(); }, 2200);
+  window.addEventListener('xuanwu:ledger-updated', () => { void refreshOutboundAlertState(); });
 
   const api = {
     open,
@@ -851,6 +973,7 @@ export function initPersonalOnboardingWizard() {
     runSelfCheck,
     resetCacheAndConnection,
     syncHostOnboardingState,
+    refreshOutboundAlertState,
     copyPermissionsJson: () => copyTextSafe(FEISHU_PERMISSIONS_JSON),
     getPermissionsJson: () => FEISHU_PERMISSIONS_JSON,
     getState: () => JSON.parse(JSON.stringify(state))

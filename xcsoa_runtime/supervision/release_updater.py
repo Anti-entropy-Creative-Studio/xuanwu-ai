@@ -38,7 +38,7 @@ from xcsoa_runtime.workspace.weekly_html_hydration_fsm import (
 DEFAULT_GITHUB_REPO = "Anti-entropy-Creative-Studio/xuanwu-ai"
 DEFAULT_HEALTH_TIMEOUT_S = 15.0
 DEFAULT_UPDATE_CHANNEL = "stable"
-PERSONAL_CURRENT_VERSION = "1.0.0-personal-solo"
+PERSONAL_CURRENT_VERSION = "1.0.2-personal-solo"
 HOTPATCH_ASSET_NAME = "xuanwu_personal_hotpatch.zip"
 MANIFEST_ASSET_NAME = "xuanwu_release_manifest.json"
 
@@ -807,7 +807,7 @@ class PersonalOverlayManager:
             self.releases_dir,
             active_link=self.releases_dir / "current",
             current_version=self.current_version(),
-            current_shell_version="1.0.0",
+            current_shell_version="1.0.1",
             github_repo=github_repo or self.github_repo,
             token_path=self.token_path,
             sqlite_paths=_discover_user_sqlite_dbs(self.data_root),

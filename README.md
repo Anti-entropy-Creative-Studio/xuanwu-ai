@@ -20,6 +20,19 @@ Local-first, zero-write-lock, single-owner personal AI workbench with Feishu P2P
 
 > **重要提示 / Single-Device Feishu Notice**：同一个飞书 `App ID` 同一时刻仅允许一台设备保持长连接；若在两台电脑同时开启，飞书官方 WebSocket 网关会对入站消息做随机负载均衡分流导致丢消息。
 
+## 飞书接入排障：长连接入站与出站令牌（错误码 21001） / Feishu Troubleshooting
+
+玄武 AI 个人版严格区分四个独立运行态：**长连接入站在线（WebSocket `CONNECTED`）**、**出站令牌签发（`tenant_access_token`）**、**本地模型生成落盘（`output.sqlite`）**与**飞书平台送达确认（`Workspace/delivery_receipts.jsonl`）**。
+
+- **症状**：飞书自检或日志显示长连接已收消息、本地模型已生成回复，但飞书对话框收不到机器人回复，或启动预检/顶栏告警提示 **错误码 `21001`（`Access denied due to platform policy`）**。
+- **根因**：飞书开放平台对豆包关联账号或部分个人模式飞书号实施应用级出站管控——允许建立 WebSocket 接收入站消息，但在换取 `tenant_access_token` 时以 `21001` 拒绝机器人出站发送。
+- **30 秒自助解决**：
+  1. 在飞书客户端或飞书管理后台**免费新建或切换为一个「团队 / 企业组织」身份**；
+  2. 在该团队组织下的飞书开放平台重新创建自建应用，启用机器人能力并导入向导提供的 5 项最小权限 JSON 后发布版本；
+  3. 在向导 Step 2 填入新的 `App ID` 与 `App Secret`，重新完成握手与四项自检即可正常收发。
+
+> **English Note (Feishu Error `21001`)**: Inbound WebSocket connectivity (`CONNECTED`) and outbound `tenant_access_token` issuance / platform delivery confirmation (`Workspace/delivery_receipts.jsonl`) are distinct states. Doubao-linked or restricted personal Feishu accounts may allow WebSocket ingress while blocking outbound bot token issuance with `21001`. Creating or switching to a free Feishu Team / Enterprise Organization tenant and recreating the custom app resolves `21001` within 30 seconds. Undelivered replies are isolated from model history and hybrid recall so subsequent turns never hallucinate previously sent answers.
+
 ## 技术白皮书与架构图 / Technical Whitepaper & Architecture Diagrams
 
 - [玄武 AI 技术白皮书（公开脱敏版 v1.1 final · PDF）](./docs/whitepaper/玄武_AI_技术白皮书_公开脱敏版_v1.1_final.pdf)
@@ -30,7 +43,7 @@ Local-first, zero-write-lock, single-owner personal AI workbench with Feishu P2P
   - [图 4：复调无头双界面架构](./docs/whitepaper/fig04_polyphonic_headless_dual_surface.svg)
   - [图 5：个人开源核与企业扩展边界](./docs/whitepaper/fig05_open_core_architecture_boundary.svg)
 
-## 快速运行 9 项契约测试 / Contract Tests
+## 快速运行 16 项契约测试 / Contract Tests
 
 ```bash
 python3 -m unittest discover -s tests -p "test_*.py" -v

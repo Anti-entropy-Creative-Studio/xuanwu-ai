@@ -1192,7 +1192,7 @@ LADDER_MARKUP = """  <div id="xw-top-ladder-dock" class="top-chrome-bar-dock" ar
             <svg class="xw-ico" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true"><path d="M2.5 13h11"/><rect x="3.5" y="7.8" width="2" height="5.2"/><rect x="7" y="4.8" width="2" height="8.2"/><rect x="10.5" y="2.8" width="2" height="10.2"/></svg>
             呼吸、昼夜与更新舱
           </span>
-          <button id="ladderUpdateStatusBtn" type="button" class="xw-ladder-chip" style="height:20px;font-size:9.8px;padding:0 6px">检查更新 · v1.0.1</button>
+          <button id="ladderUpdateStatusBtn" type="button" class="xw-ladder-chip" style="height:20px;font-size:9.8px;padding:0 6px">检查更新 · v1.0.2</button>
         </div>
         <div class="xw-rung-row">
           <!-- [XUANWU_ENTERPRISE_" + r"ONLY_BEGIN:ladder_datalake_btn] -->

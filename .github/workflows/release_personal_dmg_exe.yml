@@ -4,9 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Release version (e.g. 1.0.1)
+        description: Release version (e.g. 1.0.2)
         required: true
-        default: "1.0.1"
+        default: "1.0.2"
+      build_installers:
+        description: Build heavy macOS DMG and Windows EXE installers (true only for shell releases)
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
   push:
     tags:
       - "v*"
@@ -23,7 +31,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Run 15/15 Zero-PII Personal Solo Contract Tests
+      - name: Run 16/16 Zero-PII Personal Solo Contract Tests
         env:
           PYTHONPATH: ${{ github.workspace }}
         run: python3 -B -m unittest discover -s tests -p "test_*.py" -v
@@ -58,7 +66,7 @@ jobs:
           html_src = Path("portal/dist/xuanwu_portal_v3_8_personal_solo_apache2.html")
           assert html_src.is_file(), f"Missing {html_src}"
 
-          shell_upgrade = tag.startswith("v1.0.1")
+          shell_upgrade = ("-installer" in tag.lower()) or tag.startswith("v1.0.1")
           with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
               zf.write(html_src, "www/index.html")
               for pkg in ("xcsoa_runtime", "xcsoa_m00", "xcsoa_m01", "xcsoa_ext_public_web_kb", "xcsoa_ext_state_triggers"):
@@ -93,19 +101,42 @@ jobs:
           (out_dir / "xuanwu_release_manifest.json").write_text(
               json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
           )
+          notes = "\n".join([
+              f"## Xuanwu AI Personal Solo `{tag}` (Hotpatch-Only Overlay)",
+              "",
+              "- **3 秒免重装热更（`requires_shell_installer: false`）**：已安装 `v1.0.1` 的 macOS / Windows 用户启动应用 1.8 秒后，顶栏自动提示「发现新版本 · 一键更新」，点击 3 秒即可完成热更（0 字节触碰 `PersonVault`、账本与系统钥匙串）。",
+              "- **核心修复（WIN-FS-04）**：",
+              "  - 启动期新增 `probe_feishu_tenant_token` 出站令牌硬门禁，命中飞书 `21001 / 10003 / 10014 / 99991663` 时直接回传中文换租户排障提示并阻断假绿灯；",
+              "  - 新增线程安全 `FeishuTenantTokenCache` 内存 TTL 缓存（遇 `99991663 / 99991661 / HTTP 401` 自动驱逐）与脱敏 `code` + `x-tt-logid` 诊断日志；",
+              "  - 新增零 DDL `Workspace/delivery_receipts.jsonl` 投递回执账本，未送达回复自动从历史与向量召回隔离，同号冷却期外免重算单次恢复，网络超时标为 `UNKNOWN_TIMEOUT` 不盲目重发；",
+              "  - 向导 Step 2/Step 3、顶栏与连接舱新增 `21001` 换租户指引与出站未授权告警条。",
+              "- **热更包校验**：`xuanwu_personal_hotpatch.zip`（`{bytes}` B，SHA-256 `{sha}`）。".format(bytes=manifest["archive_bytes"], sha=sha256),
+              "",
+              "### 首次安装用户 / Full Installers (v1.0.1 Base + Auto 3s Hotpatch)",
+              "- **macOS Apple Silicon (.dmg, 490.8 MB)**: https://github.com/Anti-entropy-Creative-Studio/xuanwu-ai/releases/download/v1.0.1-personal-solo/Xuanwu_AI_Personal_v1.0.1_macos_arm64.dmg",
+              "- **Windows 10/11 x64 (.exe, 444.6 MB)**: https://github.com/Anti-entropy-Creative-Studio/xuanwu-ai/releases/download/v1.0.1-personal-solo/Xuanwu_AI_Personal_v1.0.1_windows_x64_setup.exe",
+              "- **技术白皮书 (PDF)**: https://github.com/Anti-entropy-Creative-Studio/xuanwu-ai/releases/download/v1.0.1-personal-solo/Xuanwu_AI_Technical_Whitepaper_v1.1.pdf",
+              "",
+              "首次安装 `v1.0.1` 满血安装包后打开应用，1.8 秒后顶栏将自动检测到本热修包并一键升至 `" + tag + "`。",
+          ]) + "\n"
+          (out_dir / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8")
           print(json.dumps(manifest, ensure_ascii=False, indent=2))
           PY
       - name: Attach hotpatch zip & manifest to GitHub Release immediately
         uses: softprops/action-gh-release@v2
         with:
           prerelease: ${{ steps.hotpatch.outputs.prerelease }}
-          generate_release_notes: true
+          body_path: hotpatch_dist/RELEASE_NOTES.md
+          generate_release_notes: false
           files: |
             hotpatch_dist/xuanwu_personal_hotpatch.zip
             hotpatch_dist/xuanwu_release_manifest.json
 
   build-macos-arm64-dmg:
     needs: contract-tests-and-audit
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.build_installers == 'true') ||
+      (startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-installer'))
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -143,6 +174,9 @@ jobs:
 
   build-windows-x64-exe:
     needs: contract-tests-and-audit
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.build_installers == 'true') ||
+      (startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-installer'))
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -169,7 +203,7 @@ jobs:
 
   publish-github-release:
     needs: [build-macos-arm64-dmg, build-windows-x64-exe]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-installer')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

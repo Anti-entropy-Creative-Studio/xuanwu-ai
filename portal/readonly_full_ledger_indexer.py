@@ -1863,6 +1863,7 @@ def _compute_personal_cursor(data_root: Path) -> dict[str, Any]:
         data_root / "PersonVault/owner/MEMORY.md",
         data_root / "config/onboarding_config.json",
         data_root / "locks/personal_solo_daemon_status.json",
+        data_root / "Workspace/delivery_receipts.jsonl",
     )
     h = hashlib.sha256()
     max_mt = 0
@@ -1987,16 +1988,39 @@ def _query_observe_route(data_root: Path) -> dict[str, Any]:
     }
 
 
+def _resolve_personal_outbound_alert(daemon: dict[str, Any], last_receipt: dict[str, Any] | None) -> dict[str, Any] | None:
+    err = daemon.get("last_outbound_error")
+    if isinstance(err, dict) and err:
+        return err
+    if isinstance(last_receipt, dict) and str(last_receipt.get("status") or "") not in ("", "DELIVERED", "PENDING_SEND"):
+        return {
+            "code": str(last_receipt.get("error_code") or "UNKNOWN"),
+            "status": str(last_receipt.get("status") or "FAILED_HTTP"),
+            "stage": str(last_receipt.get("stage") or "reply"),
+            "log_id": str(last_receipt.get("log_id") or "NONE"),
+            "ts_ms": int(last_receipt.get("ts_ms") or 0),
+            "human_hint": str(last_receipt.get("human_hint") or ""),
+        }
+    return None
+
+
 def _query_connect_route(data_root: Path) -> dict[str, Any]:
     cfg = read_json_safe(data_root / "config/onboarding_config.json") or {}
     daemon = read_json_safe(data_root / "locks/personal_solo_daemon_status.json") or {}
     done = (data_root / "config/onboarding_completed.json").is_file()
+    receipts = read_jsonl_tail(data_root / "Workspace/delivery_receipts.jsonl", max_bytes=65536)
+    last_receipt = receipts[-1] if receipts and isinstance(receipts[-1], dict) else None
+    outbound_err = _resolve_personal_outbound_alert(daemon, last_receipt)
     st_text = str(daemon.get("state") or ("READY" if done else "UNCONFIGURED"))
+    ws_metric = f"{st_text} · 出站受限 ({outbound_err.get('code', 'UNKNOWN')})" if outbound_err else st_text
+    ws_status = "WARN" if outbound_err else ("ACTIVE" if st_text == "CONNECTED" else "STANDBY")
     return {
         "ok": True,
         "source": "PERSONAL_SOLO_DISK_LEDGER",
         "scope": "feishu",
         "daemon": daemon,
+        "last_outbound_error": outbound_err,
+        "last_delivery_receipt": last_receipt,
         "config_preview": {
             "preset": str(cfg.get("preset") or ""),
             "fast_model_name": str(cfg.get("fast_model_name") or cfg.get("model_name") or ""),
@@ -2006,7 +2030,7 @@ def _query_connect_route(data_root: Path) -> dict[str, Any]:
         "nodes": {
             "auth_registry": {"metric": "OS 原生钥匙串/凭据库", "status": "ACTIVE"},
             "local_privacy_shield": {"metric": "端口 :48776 / :11234 隔离", "status": "ACTIVE"},
-            "ws_heartbeat": {"metric": st_text, "status": "ACTIVE" if st_text == "CONNECTED" else "STANDBY"},
+            "ws_heartbeat": {"metric": ws_metric, "status": ws_status},
             "onboarding_once": {"metric": "已完成" if done else "待配置", "status": "ACTIVE" if done else "STANDBY"},
         },
     }
