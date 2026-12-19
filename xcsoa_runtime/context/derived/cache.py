@@ -9,8 +9,8 @@ BROKEN row, which the read path rejects and the maintenance path reconciles.
 from xcsoa_runtime.evidence.l1.l1_chat_shards import MeteredReadConnection
 from dataclasses import dataclass
 from contextlib import closing, contextmanager
-import fcntl
 import json
+from xcsoa_runtime.platform.file_lock_compat import acquire_file_lock, release_file_lock
 import os
 from pathlib import Path
 import sqlite3
@@ -344,12 +344,12 @@ class ProjectionCache:
             fd = os.open(self.root / '.publication.lock',
                 os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX)
+                acquire_file_lock(fd)
                 self._artifact_depth = 1
                 yield
             finally:
                 self._artifact_depth = 0
-                fcntl.flock(fd, fcntl.LOCK_UN)
+                release_file_lock(fd)
                 os.close(fd)
 
     def _generation(self, bundle_id, scope_ref):

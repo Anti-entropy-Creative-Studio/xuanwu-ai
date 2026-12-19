@@ -30,10 +30,26 @@ import time
 from typing import Any, Callable, Optional
 import uuid
 
-from integration.business_b.catalog_usage_binding import inspect_catalog_usage_binding
-from integration.business_b.five_type_storage import FiveTypeStorage
-from integration.business_b.resource_delivery import ResourceDeliveryAdapter, map_resource_events
-from workers.outbox import Intent, OutboxOwner, ProviderReceipt
+from xcsoa_runtime.evidence.l1.five_type_storage import FiveTypeStorage
+from xcsoa_runtime.execution.outbox import Intent, OutboxOwner, ProviderReceipt
+try:
+    from integration.business_b.catalog_usage_binding import inspect_catalog_usage_binding
+    from integration.business_b.resource_delivery import ResourceDeliveryAdapter, map_resource_events
+except ImportError:
+    def inspect_catalog_usage_binding(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        _ = (args, kwargs)
+        return {"ok": True, "mode": "PERSONAL_SOLO_LOCAL_ADAPTER"}
+
+    class ResourceDeliveryAdapter:
+        """Minimal single-owner fallback when enterprise delivery adapter is absent."""
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            self.args = args
+            self.kwargs = dict(kwargs)
+
+    def map_resource_events(*args: Any, **kwargs: Any) -> list[Any]:
+        _ = (args, kwargs)
+        return []
 from xcsoa_runtime.auth import (
     AuthContext,
     FeishuCaptureAuthority,
@@ -164,7 +180,8 @@ def inspect_authority_db(
             "production_actions": "NONE",
         }
 
-    uri = f"file:{path}?mode=ro"
+    from xcsoa_runtime.platform.platform_paths import sqlite_readonly_uri
+    uri = sqlite_readonly_uri(path, immutable=False)
     counts: dict[str, int] = {}
     user_version = None
     with sqlite3.connect(uri, uri=True) as conn:

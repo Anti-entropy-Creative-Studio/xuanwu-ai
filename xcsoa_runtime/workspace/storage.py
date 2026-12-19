@@ -2,7 +2,8 @@
 from pathlib import Path
 from contextlib import closing, contextmanager, nullcontext
 from contextvars import ContextVar
-import bisect, copy, errno, fcntl, hashlib, hmac, json, math, os, sqlite3, threading, time, uuid
+import bisect, copy, errno, hashlib, hmac, json, math, os, sqlite3, threading, time, uuid
+from xcsoa_runtime.platform.file_lock_compat import acquire_file_lock
 from datetime import datetime, timezone
 from fractions import Fraction
 from types import ModuleType
@@ -10,8 +11,23 @@ from inspect import getattr_static
 from xcsoa_runtime.auth import ProviderBinding, InboundPolicy, InboundAuthority
 from xcsoa_runtime.channel_adapter import SyntheticEventAdapter
 from xcsoa_runtime.legacy_schema import SCHEMA_SQL
-from studio_archive import MessageArchive
-from studio_organization import StudioOrganizationStore
+try:
+    from studio_archive import MessageArchive
+except ImportError:
+    class MessageArchive:
+        """Minimal single-owner fallback when legacy archive module is absent."""
+        def __init__(self, *args, **kwargs):
+            self.args = args
+            self.kwargs = kwargs
+
+try:
+    from studio_organization import StudioOrganizationStore
+except ImportError:
+    class StudioOrganizationStore:
+        """Minimal single-owner fallback when multi-member organization store is absent."""
+        def __init__(self, *args, **kwargs):
+            self.args = args
+            self.kwargs = kwargs
 
 # Active only while a caller is reading cold Output proofs. Other journal IO
 # retains its existing entry points and limits.
@@ -2742,7 +2758,7 @@ class Journal:
             self._writer = os.fdopen(lock_fd, 'a+b')
             if os.fstat(lock_fd).st_nlink != 1:
                 raise JournalRecoveryError('WRITER_LOCK_SUBSTITUTION_HOLD')
-            fcntl.flock(self._writer.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            acquire_file_lock(self._writer.fileno(), non_blocking=True)
             if resume:
                 self._load(repair_tail)
         except BaseException:

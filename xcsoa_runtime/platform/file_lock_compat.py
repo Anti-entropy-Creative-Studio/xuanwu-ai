@@ -10,7 +10,7 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import sys
-from typing import Callable, Iterator
+from typing import Any, Callable, Iterator
 
 _IS_WINDOWS = sys.platform.startswith("win")
 _LOCK_BYTES = 1
@@ -70,14 +70,26 @@ _RELEASE_TABLE: dict[bool, Callable[[int], None]] = {
 }
 
 
-def acquire_file_lock(fd: int, *, non_blocking: bool = False, shared: bool = False) -> None:
-    """Acquire an OS-level advisory lock on an open file descriptor."""
-    _ACQUIRE_TABLE[_IS_WINDOWS](fd, non_blocking, shared)
+def _to_fd(target: int | Any) -> int:
+    return int(target.fileno()) if hasattr(target, "fileno") else int(target)
 
 
-def release_file_lock(fd: int) -> None:
-    """Release an OS-level advisory lock on an open file descriptor."""
-    _RELEASE_TABLE[_IS_WINDOWS](fd)
+def acquire_file_lock(fd: int | Any, *, non_blocking: bool = False, shared: bool = False) -> None:
+    """Acquire an OS-level advisory lock on an open file descriptor or file object."""
+    _ACQUIRE_TABLE[_IS_WINDOWS](_to_fd(fd), non_blocking, shared)
+
+
+def release_file_lock(fd: int | Any) -> None:
+    """Release an OS-level advisory lock on an open file descriptor or file object."""
+    _RELEASE_TABLE[_IS_WINDOWS](_to_fd(fd))
+
+
+def get_fd_flags_compat(fd: int) -> int:
+    """Check whether a descriptor slot is open (POSIX F_GETFD / cross-platform os.fstat)."""
+    if _POSIX_FCNTL is not None:
+        return int(_POSIX_FCNTL.fcntl(fd, _POSIX_FCNTL.F_GETFD))
+    os.fstat(fd)
+    return 0
 
 
 @contextmanager

@@ -23,7 +23,7 @@ class TestOnboardingConfigAndSelfCheck(unittest.TestCase):
         self.assertEqual(parsed["scopes"]["tenant"], list(FEISHU_MINIMAL_SCOPES))
         self.assertEqual(
             set(parsed["scopes"]["tenant"]),
-            {"im:message", "im:message.p2p_msg:readonly", "im:message:send_as_bot", "im:resource"},
+            {"im:message", "im:message.p2p_msg:readonly", "im:message:send_as_bot", "im:message:update", "im:resource"},
         )
 
     def test_save_config_masks_secrets_and_runs_selfcheck(self) -> None:

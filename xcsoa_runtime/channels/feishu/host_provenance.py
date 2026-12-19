@@ -25,7 +25,14 @@ import hashlib
 import json
 from dataclasses import dataclass
 
-from m03_registration.registry_resolver import RegistryNamespace
+try:
+    from m03_registration.registry_resolver import RegistryNamespace
+except ImportError:
+    @dataclass(frozen=True)
+    class RegistryNamespace:
+        runtime_provider: str = "feishu"
+        registry_platform: str = "Feishu"
+        external_id_type: str = "open_id"
 from xcsoa_runtime.auth import AuthenticatedEventEnvelope, ProviderBinding, Verdict, AccessDenied
 
 REGISTRY_PLATFORM = "Feishu"

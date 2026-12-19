@@ -616,7 +616,8 @@ def lookup_f0_bundle_summary_readonly(derived_cache_db: str | Path | None, bundl
     if not db_path.is_file():
         return ""
     try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)
+        from xcsoa_runtime.platform.platform_paths import sqlite_readonly_uri
+        conn = sqlite3.connect(sqlite_readonly_uri(db_path, immutable=False), uri=True, timeout=2.0)
     except sqlite3.Error:
         return ""
     with closing(conn):
@@ -787,7 +788,8 @@ def _scan_group_f0_cache_candidates(cache_db: Path, current_thread_id: str) -> l
     if not cache_db.is_file():
         return []
     try:
-        conn = sqlite3.connect(f"file:{cache_db}?mode=ro", uri=True, timeout=2.0)
+        from xcsoa_runtime.platform.platform_paths import sqlite_readonly_uri
+        conn = sqlite3.connect(sqlite_readonly_uri(cache_db, immutable=False), uri=True, timeout=2.0)
         conn.row_factory = sqlite3.Row
     except sqlite3.Error:
         return []

@@ -29,7 +29,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from xcsoa_runtime.platform.file_lock_compat import acquire_file_lock, release_file_lock
-from xcsoa_runtime.platform.platform_paths import XuanwuPlatformPaths
+from xcsoa_runtime.platform.platform_paths import XuanwuPlatformPaths, sqlite_readonly_uri
 
 TZ_CN = datetime.timezone(datetime.timedelta(hours=8))
 CHATML_RE = re.compile(r"<\|[^|>]{1,64}\|>")
@@ -51,7 +51,7 @@ def clean_line(raw: Any, max_len: int = 220) -> str:
 
 
 def _resolve_ids_from_org(org_db: Path) -> tuple[str, str]:
-    uri = f"file:{urllib.parse.quote(str(org_db))}?mode=ro&immutable=1"
+    uri = sqlite_readonly_uri(org_db, immutable=True)
     conn = sqlite3.connect(uri, uri=True, timeout=3.0)
     try:
         boss = conn.execute(

@@ -342,7 +342,7 @@ class CurrentArtifactReader:
         domain, incomplete scan, active/unknown reference or changed inode holds.
         """
         from xcsoa_runtime.execution.cache_reference_domain import AttachmentCacheReferenceDomain
-        import fcntl
+        from xcsoa_runtime.platform.file_lock_compat import acquire_file_lock, release_file_lock
         if (type(selection) is not CurrentFileSelection
                 or type(reference_domain) is not AttachmentCacheReferenceDomain
                 or self._source_byte_cache is None):
@@ -363,7 +363,7 @@ class CurrentArtifactReader:
             if cut['status'] != 'CLEAR':
                 return dict(cut, status='HOLD', collected=False)
             with self._root_fd() as rootfd:
-                fcntl.flock(rootfd, fcntl.LOCK_EX)
+                acquire_file_lock(rootfd)
                 try:
                     _,identity,lineage = self._read(binding, _expired_gc_identity_only=True)
                     if identity != selection.file_identity or lineage != selection.lineage:
@@ -380,7 +380,7 @@ class CurrentArtifactReader:
                     os.unlink(name, dir_fd=rootfd)
                     os.fsync(rootfd)
                 finally:
-                    fcntl.flock(rootfd, fcntl.LOCK_UN)
+                    release_file_lock(rootfd)
             return dict(cut, status='COLLECTED', reason=None, collected=True,
                         artifact_id=binding.artifact_id, version=binding.version,
                         sha256=binding.sha256, scope_sha256=selection.scope_sha256)
@@ -476,9 +476,9 @@ class _SourceArtifactByteCache:
             pass
         raw = self.read(ctx, binding)
         with self.reader._root_fd() as fd:
-            import fcntl
+            from xcsoa_runtime.platform.file_lock_compat import acquire_file_lock
             # Cooperate with exact-inode GC; never replace an existing file.
-            fcntl.flock(fd, fcntl.LOCK_SH)
+            acquire_file_lock(fd, shared=True)
             if cache_policy_manifest(fd) is not None:
                 raise PermissionError('EXACT_CACHE_WORK_AND_REFERENCE_DOMAIN_REQUIRED')
             temporary = '.source-cache-' + uuid.uuid4().hex

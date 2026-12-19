@@ -278,7 +278,6 @@ import bisect
 import copy
 import hmac
 import time
-import fcntl
 import hashlib
 import os
 import select

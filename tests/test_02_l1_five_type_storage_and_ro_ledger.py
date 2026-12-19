@@ -49,8 +49,9 @@ class TestL1StorageAndReadOnlyLedger(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             _create_l1_fixture(root)
+            from xcsoa_runtime.platform.platform_paths import sqlite_readonly_uri
             wr_path = root / "R3" / "Workspace" / "ScopedWorkRecords" / "a1b2c3d4e5f60001" / "work_records.sqlite"
-            uri = f"file:{urllib.parse.quote(str(wr_path))}?mode=ro&immutable=1"
+            uri = sqlite_readonly_uri(wr_path, immutable=True)
             conn = sqlite3.connect(uri, uri=True)
             try:
                 cnt = conn.execute("SELECT COUNT(*) FROM works").fetchone()[0]

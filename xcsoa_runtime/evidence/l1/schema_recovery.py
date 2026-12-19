@@ -1,8 +1,8 @@
 """Original L1 schema drills and coordinated, read-only product recovery snapshots."""
 from contextlib import ExitStack, closing, contextmanager
 import errno
-import fcntl
 import hashlib
+from xcsoa_runtime.platform.file_lock_compat import acquire_file_lock
 import hmac
 import json
 import os
@@ -293,7 +293,7 @@ def verify_original_writer(lease, origin, expected_writer, accepted_hashes):
     """Verify the held, original inode and one explicitly acknowledged Journal cut."""
     origin = safe_path(origin)
     fd = lease.fileno()
-    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    acquire_file_lock(fd, non_blocking=True)
     info = os.fstat(fd)
     if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
             or expected_writer != [info.st_dev, info.st_ino]

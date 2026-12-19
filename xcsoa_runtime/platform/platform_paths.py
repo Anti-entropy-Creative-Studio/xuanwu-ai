@@ -8,9 +8,24 @@ between enterprise and personal_solo installations.
 from __future__ import annotations
 
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+import re
 import sys
 from typing import Callable
+import urllib.parse
+
+_WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
+
+
+def sqlite_readonly_uri(db_path: Path | str, *, immutable: bool = True) -> str:
+    """Build an RFC 3986 cross-platform SQLite read-only URI (handles Windows drives & spaces)."""
+    raw = str(db_path)
+    suffix = "?mode=ro&immutable=1" if immutable else "?mode=ro"
+    if _WIN_DRIVE_RE.match(raw):
+        normalized = PureWindowsPath(raw).as_posix()
+        encoded = urllib.parse.quote(normalized, safe="/:")
+        return f"file:///{encoded}{suffix}"
+    return f"{Path(raw).resolve().as_uri()}{suffix}"
 
 EDITION_APP_FOLDER: dict[str, str] = {
     "enterprise": "XuanwuAI",

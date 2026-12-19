@@ -5,8 +5,8 @@ start a daemon). Only ensure_ready(allow_load=True) can invoke installed lms.
 """
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
-import fcntl
 import json
+from xcsoa_runtime.platform.file_lock_compat import acquire_file_lock, release_file_lock
 import os
 import stat
 import math
@@ -298,7 +298,7 @@ def _residency_cut(path, *, wait_seconds=0.25, stop_event=None, on_wait=None):
 def _residency_dispatch_lock(path):
     handle = os.fdopen(os.open(str(path) + '.dispatch', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), 'rb+')
     try:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        acquire_file_lock(handle.fileno(), non_blocking=True)
     except BaseException:
         handle.close()
         raise
@@ -325,7 +325,7 @@ def _open_lease(path, *, manage_residency=False, wait_seconds=0.0, stop_event=No
         deadline = time.monotonic() + wait_limit if wait_limit > 0.0 else None
         while True:
             try:
-                fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                acquire_file_lock(fd, non_blocking=True)
                 break
             except BlockingIOError:
                 if stop_event is not None and stop_event.is_set():
@@ -391,7 +391,7 @@ def instance_lease(path, *, borrow=None, wait_seconds=0.0, stop_event=None, on_w
     handle=_open_lease(path,wait_seconds=wait_seconds,stop_event=stop_event,on_wait=on_wait)
     try:yield
     finally:
-        fcntl.flock(handle,fcntl.LOCK_UN)
+        release_file_lock(handle)
         handle.close()
 
 

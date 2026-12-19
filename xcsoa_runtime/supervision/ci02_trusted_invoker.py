@@ -9,8 +9,8 @@ No result here establishes causal success, inner consumption, or A4 acceptance.
 import contextlib
 import dataclasses
 import errno
-import fcntl
 import hashlib
+from xcsoa_runtime.platform.file_lock_compat import get_fd_flags_compat
 import json
 import os
 import stat
@@ -158,10 +158,10 @@ def _load_primitives():
 
 def _reserve_fd_slots(state):
     for fd in (0, 1, 2):
-        fcntl.fcntl(fd, fcntl.F_GETFD)
+        get_fd_flags_compat(fd)
     for fd in (3, 4):
         try:
-            fcntl.fcntl(fd, fcntl.F_GETFD)
+            get_fd_flags_compat(fd)
         except OSError as exc:
             if exc.errno != errno.EBADF:
                 raise InvokerBlocked('FD_SLOT_CHECK_FAILED') from exc

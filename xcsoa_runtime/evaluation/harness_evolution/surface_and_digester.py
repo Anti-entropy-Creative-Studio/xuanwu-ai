@@ -248,7 +248,8 @@ class EpisodeTrajectoryAssembler:
         by_work_rev: dict[tuple[str, int], list[dict[str, Any]]] = {}
         if not self.output_sqlite.is_file():
             return by_work_rev
-        uri = f"file:{self.output_sqlite.as_posix()}?mode=ro"
+        from xcsoa_runtime.platform.platform_paths import sqlite_readonly_uri
+        uri = sqlite_readonly_uri(self.output_sqlite, immutable=False)
         conn = sqlite3.connect(uri, uri=True)
         try:
             cur = conn.execute(

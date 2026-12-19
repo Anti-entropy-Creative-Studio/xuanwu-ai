@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Release version (e.g. 1.0.0)
+        description: Release version (e.g. 1.0.1)
         required: true
-        default: "1.0.0"
+        default: "1.0.1"
   push:
     tags:
       - "v*"
@@ -23,7 +23,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Run 9/9 Zero-PII Personal Solo Contract Tests
+      - name: Run 13/13 Zero-PII Personal Solo Contract Tests
         env:
           PYTHONPATH: ${{ github.workspace }}
         run: python3 -B -m unittest discover -s tests -p "test_*.py" -v
@@ -58,6 +58,7 @@ jobs:
           html_src = Path("portal/dist/xuanwu_portal_v3_8_personal_solo_apache2.html")
           assert html_src.is_file(), f"Missing {html_src}"
 
+          shell_upgrade = tag.startswith("v1.0.1")
           with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
               zf.write(html_src, "www/index.html")
               for pkg in ("xcsoa_runtime", "xcsoa_m00", "xcsoa_m01", "xcsoa_ext_public_web_kb", "xcsoa_ext_state_triggers"):
@@ -70,7 +71,8 @@ jobs:
               inner_manifest = {
                   "tag_name": tag,
                   "version": tag.lstrip("v"),
-                  "requires_shell_installer": False,
+                  "requires_shell_installer": shell_upgrade,
+                  "min_shell_version": "1.0.1",
                   "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
               }
               zf.writestr("release_manifest.json", json.dumps(inner_manifest, ensure_ascii=False, indent=2) + "\n")
@@ -84,8 +86,8 @@ jobs:
               "archive_name": "xuanwu_personal_hotpatch.zip",
               "archive_bytes": zip_path.stat().st_size,
               "archive_sha256": sha256,
-              "requires_shell_installer": False,
-              "min_shell_version": "1.0.0",
+              "requires_shell_installer": shell_upgrade,
+              "min_shell_version": "1.0.1",
               "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
           }
           (out_dir / "xuanwu_release_manifest.json").write_text(
@@ -123,7 +125,9 @@ jobs:
           _stage/python_runtime/bin/python3 -m pip install --no-cache-dir lark-oapi truststore websockets
       - name: Build macOS ARM64 DMG with real Retina 2K video and portable Python runtime
         run: |
-          VERSION="${{ inputs.version || '1.0.0' }}"
+          TAG_VER=$(echo "${GITHUB_REF_NAME}" | sed -nE 's/^v([0-9]+\.[0-9]+\.[0-9]+).*/\1/p')
+          VERSION="${{ inputs.version }}"
+          if [ -z "$VERSION" ]; then VERSION="${TAG_VER:-1.0.1}"; fi
           python3 -B desktop/scripts/build_personal_desktop_app.py \
             --portal-html portal/dist/xuanwu_portal_v3_8_personal_solo_apache2.html \
             --onboarding-dir desktop/onboarding_assets \
@@ -151,7 +155,9 @@ jobs:
       - name: Build Windows NSIS All-in-One Installer (.exe) with real Retina 2K video
         shell: pwsh
         run: |
-          $Ver = "${{ inputs.version || '1.0.0' }}"
+          $Ver = "${{ inputs.version }}"
+          if ([string]::IsNullOrWhiteSpace($Ver) -and $env:GITHUB_REF_NAME -match '^v(\d+\.\d+\.\d+)') { $Ver = $Matches[1] }
+          if ([string]::IsNullOrWhiteSpace($Ver)) { $Ver = "1.0.1" }
           ./packaging/windows_nsis/build_windows_all_in_one.ps1 -Version $Ver
           Get-FileHash -Algorithm SHA256 desktop/dist_bundles/Xuanwu_AI_Personal_*_windows_x64_setup.exe | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path -Leaf $_.Path)" } | Set-Content -Encoding utf8 desktop/dist_bundles/SHA256SUMS_WINDOWS.txt
       - uses: actions/upload-artifact@v4

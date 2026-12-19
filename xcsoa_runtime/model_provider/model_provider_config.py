@@ -8,6 +8,38 @@ from functools import lru_cache
 def historical_profiles():
     """Data for replaying the standalone pre-product CLI fixtures."""
     path = Path(__file__).resolve().parents[2] / 'config/model_profiles/historical.json'
+    if not path.is_file():
+        default_row = {
+            'profile_id': 'personal_solo_default',
+            'model_key': 'qwen4-35b-a3b',
+            'instance_id': 'personal-solo-local',
+            'model_root': 'local',
+            'model_type': 'qwen',
+            'text_model_type': 'qwen',
+            'architectures': ['QwenForCausalLM'],
+            'layers': 32,
+            'hidden_size': 4096,
+            'bits': 4,
+            'group_size': 64,
+            'quant_mode': 'affine',
+        }
+        return {
+            'sprint_output_profile': 'personal_solo_sprint',
+            'backend_name': 'mlx-llm-mac-arm64-apple-metal-advsimd',
+            'p3': default_row,
+            'p5': [default_row],
+            'p14': {
+                'model': 'qwen4-35b-a3b',
+                'model_key': 'qwen4-35b-a3b',
+                'instance_id': 'personal-solo-local',
+                'definition_root': '~/.xuanwu/models',
+                'definition_pins': {},
+                'model_root': '~/.xuanwu/models',
+                'model_file_pins': {},
+                'context_length': 16384,
+                'template_sha256': '',
+            },
+        }
     return json.loads(path.read_text())
 
 

@@ -11,7 +11,7 @@
  * Invariants:
  *   - GET-only data plane (the loopback server answers POST with 405 anyway).
  *   - Hard block on any URL that targets the resident inference ports :8000 / :1234.
- *   - Zero `else if` chains: mode detection, routing and actions are pure table lookups.
+ *   - Zero branch chains: mode detection, routing and actions are pure table lookups.
  *   - No secrets ever leave this module except through the explicit `secrets.*` API.
  */
 
@@ -48,7 +48,9 @@ export const HOST_ROUTE_TABLE = Object.freeze({
   personalEmbeddingHealth: '/api/personal/embedding-health',
   personalSaveOnboarding: '/api/personal/onboarding-save',
   personalFeishuHandshake: '/api/personal/feishu-handshake',
-  personalSelfCheck: '/api/personal/selfcheck'
+  personalSelfCheck: '/api/personal/selfcheck',
+  personalOnboardingState: '/api/personal/onboarding-state',
+  personalResetCache: '/api/personal/reset-cache'
 });
 
 // Tauri v2 command names reserved for the Stage-4 desktop shell (Rust side registers these handlers).
@@ -139,9 +141,9 @@ const HOST_ADAPTER_TABLE = Object.freeze({
     },
     secrets: {
       capability: 'TAURI_KEYCHAIN',
-      get: (account) => tauriInvoke(TAURI_COMMAND_TABLE.keychainGet, { service: 'xuanwu-portal', account }),
-      set: (account, value) => tauriInvoke(TAURI_COMMAND_TABLE.keychainSet, { service: 'xuanwu-portal', account, value }),
-      remove: (account) => tauriInvoke(TAURI_COMMAND_TABLE.keychainDelete, { service: 'xuanwu-portal', account })
+      get: (account) => tauriInvoke(TAURI_COMMAND_TABLE.keychainGet, { service: 'ai.xuanwu.personal.credentials', account }),
+      set: (account, value) => tauriInvoke(TAURI_COMMAND_TABLE.keychainSet, { service: 'ai.xuanwu.personal.credentials', account, value }),
+      remove: (account) => tauriInvoke(TAURI_COMMAND_TABLE.keychainDelete, { service: 'ai.xuanwu.personal.credentials', account })
     },
     async exportFile(filename, content, mime) {
       await tauriInvoke(TAURI_COMMAND_TABLE.exportFile, { filename, content, mime });
@@ -258,7 +260,7 @@ export const XuanwuHostTransport = {
       return { ok: false, readonly: true, reason: 'READONLY_PREVIEW_MODE', action, message: '只读预览态 · 升级/回滚由桌面壳或 AGY 执行' };
     }
     try {
-      const data = await tauriInvoke(cmd, payload);
+      const data = await tauriInvoke(cmd, { payload });
       return { ok: true, readonly: false, action, data };
     } catch (err) {
       return { ok: false, readonly: false, action, reason: `TAURI_INVOKE_ERROR:${String(err && err.message || err).slice(0, 80)}` };
@@ -270,7 +272,7 @@ export const XuanwuHostTransport = {
       return { ok: false, readonly: true, reason: 'READONLY_PREVIEW_MODE', message: '只读预览态 · 写回 MEMORY.md 请在桌面应用内执行' };
     }
     try {
-      const data = await tauriInvoke(TAURI_COMMAND_TABLE.memoryMdSaveUserEdit, { scope, entries });
+      const data = await tauriInvoke(TAURI_COMMAND_TABLE.memoryMdSaveUserEdit, { payload: { scope, entries } });
       return (data && typeof data === 'object') ? data : { ok: false, reason: 'INVALID_HOST_RESPONSE' };
     } catch (err) {
       return { ok: false, reason: `TAURI_INVOKE_ERROR:${String(err && err.message || err).slice(0, 80)}` };

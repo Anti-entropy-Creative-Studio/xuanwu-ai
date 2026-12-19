@@ -34,8 +34,8 @@ G10 invariants:
 from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
-import fcntl
 import uuid
+from xcsoa_runtime.platform.file_lock_compat import acquire_file_lock
 import json
 import os
 from pathlib import Path
@@ -276,7 +276,7 @@ class RawPhysicalStorageInitializer:
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != 0o600:
                 raise PhysicalSecurityError("BOOTSTRAP_LOCK_IDENTITY_INVALID")
-            fcntl.flock(fd, fcntl.LOCK_EX)
+            acquire_file_lock(fd)
             self._verify_safe_path(self.data_root)
             yield
         finally:

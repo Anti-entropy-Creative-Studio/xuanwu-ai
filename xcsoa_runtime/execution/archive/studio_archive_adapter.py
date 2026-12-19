@@ -6,8 +6,8 @@ An atomic directory publication is the commit point; pending work is recoverable
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import date
-import fcntl
 import ctypes
+from xcsoa_runtime.platform.file_lock_compat import acquire_file_lock
 import hashlib
 import json
 import os
@@ -384,7 +384,7 @@ class ArchiveWriter:
                 st = os.fstat(lock)
                 if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.getuid() or st.st_mode & 0o077:
                     raise ValueError('ARCHIVE_LOCK_IDENTITY')
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                acquire_file_lock(lock, non_blocking=True)
                 parent = rootfd; opened = []
                 try:
                     for name in plan.directory_labels():

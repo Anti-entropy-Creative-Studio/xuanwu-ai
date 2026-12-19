@@ -8,6 +8,7 @@ config JSON on disk holds only non-sensitive endpoints and masked previews.
 
 from __future__ import annotations
 
+import ctypes
 from dataclasses import dataclass
 import datetime
 import http.client
@@ -32,10 +33,15 @@ from xcsoa_runtime.platform.single_instance_lock import (
 )
 
 KEYCHAIN_SERVICE = "ai.xuanwu.personal.credentials"
+SECRET_ACCOUNT_MODEL_API_KEY = "model_api_key"
+SECRET_ACCOUNT_FEISHU_APP_SECRET = "feishu_app_secret"
+WIN32_CRED_TYPE_GENERIC = 1
+WIN32_CRED_PERSIST_LOCAL_MACHINE = 2
 FEISHU_MINIMAL_SCOPES: tuple[str, ...] = (
     "im:message",
     "im:message.p2p_msg:readonly",
     "im:message:send_as_bot",
+    "im:message:update",
     "im:resource",
 )
 
@@ -355,7 +361,122 @@ class OnboardingStateManager:
         return {"ok": False, "error": "FEISHU_LIVE_PROBE_NOT_CONFIGURED"}
 
 
-def default_credential_store() -> CredentialStore:
-    if sys.platform == "darwin":
-        return MacOSKeychainStore()
-    return InMemoryCredentialStore()
+class _Win32FileTime(ctypes.Structure):
+    _fields_ = [("dwLowDateTime", ctypes.c_uint32), ("dwHighDateTime", ctypes.c_uint32)]
+
+
+class _Win32CredentialW(ctypes.Structure):
+    _fields_ = [
+        ("Flags", ctypes.c_uint32),
+        ("Type", ctypes.c_uint32),
+        ("TargetName", ctypes.c_wchar_p),
+        ("Comment", ctypes.c_wchar_p),
+        ("LastWritten", _Win32FileTime),
+        ("CredentialBlobSize", ctypes.c_uint32),
+        ("CredentialBlob", ctypes.POINTER(ctypes.c_ubyte)),
+        ("Persist", ctypes.c_uint32),
+        ("AttributeCount", ctypes.c_uint32),
+        ("Attributes", ctypes.c_void_p),
+        ("TargetAlias", ctypes.c_wchar_p),
+        ("UserName", ctypes.c_wchar_p),
+    ]
+
+
+def encode_win32_credential_blob(secret: str) -> bytes:
+    """Encode secret as UTF-16LE without BOM matching Rust Win32 CredWriteW."""
+    return str(secret or "").encode("utf-16-le")
+
+
+def decode_win32_credential_blob(raw: bytes) -> str:
+    """Decode UTF-16LE credential blob (with UTF-8 fallback for legacy entries)."""
+    if not raw:
+        return ""
+    if len(raw) % 2 == 0:
+        try:
+            decoded = raw.decode("utf-16-le")
+            if "\x00" not in decoded:
+                return decoded
+        except UnicodeDecodeError:
+            pass
+    return raw.decode("utf-8", errors="replace")
+
+
+class WindowsCredentialManagerStore:
+    """Native Windows Credential Manager bridge via ctypes.windll.advapi32 (zero PowerShell/cmdkey)."""
+
+    def __init__(self, service: str = KEYCHAIN_SERVICE, advapi32: Any = None) -> None:
+        self.service = service
+        self._advapi32 = advapi32
+
+    def target_name(self, account: str) -> str:
+        return f"{self.service}:{account}"
+
+    def _lib(self) -> Any:
+        if self._advapi32 is not None:
+            return self._advapi32
+        windll = getattr(ctypes, "windll", None)
+        if windll is None:
+            return None
+        lib = windll.advapi32
+        lib.CredWriteW.argtypes = [ctypes.POINTER(_Win32CredentialW), ctypes.c_uint32]
+        lib.CredWriteW.restype = ctypes.c_int
+        lib.CredReadW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.POINTER(_Win32CredentialW))]
+        lib.CredReadW.restype = ctypes.c_int
+        lib.CredDeleteW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32]
+        lib.CredDeleteW.restype = ctypes.c_int
+        lib.CredFree.argtypes = [ctypes.c_void_p]
+        lib.CredFree.restype = None
+        self._advapi32 = lib
+        return lib
+
+    def set_secret(self, account: str, secret: str) -> bool:
+        lib = self._lib()
+        if lib is None:
+            return False
+        blob = encode_win32_credential_blob(secret)
+        buf = (ctypes.c_ubyte * max(1, len(blob))).from_buffer_copy(blob or b"\x00")
+        cred = _Win32CredentialW()
+        cred.Type = WIN32_CRED_TYPE_GENERIC
+        cred.TargetName = self.target_name(account)
+        cred.UserName = str(account)
+        cred.CredentialBlobSize = len(blob)
+        cred.CredentialBlob = ctypes.cast(buf, ctypes.POINTER(ctypes.c_ubyte))
+        cred.Persist = WIN32_CRED_PERSIST_LOCAL_MACHINE
+        return bool(lib.CredWriteW(ctypes.byref(cred), 0))
+
+    def get_secret(self, account: str) -> str:
+        lib = self._lib()
+        if lib is None:
+            return ""
+        cred_ptr = ctypes.POINTER(_Win32CredentialW)()
+        ok = lib.CredReadW(self.target_name(account), WIN32_CRED_TYPE_GENERIC, 0, ctypes.byref(cred_ptr))
+        if not ok or not cred_ptr:
+            return ""
+        try:
+            cred = cred_ptr.contents
+            size = int(cred.CredentialBlobSize or 0)
+            if size <= 0 or not cred.CredentialBlob:
+                return ""
+            raw = ctypes.string_at(cred.CredentialBlob, size)
+            return decode_win32_credential_blob(raw)
+        finally:
+            lib.CredFree(cred_ptr)
+
+    def delete_secret(self, account: str) -> bool:
+        lib = self._lib()
+        if lib is None:
+            return False
+        lib.CredDeleteW(self.target_name(account), WIN32_CRED_TYPE_GENERIC, 0)
+        return True
+
+
+_CREDENTIAL_STORE_TABLE: dict[str, Callable[[], CredentialStore]] = {
+    "darwin": MacOSKeychainStore,
+    "win32": WindowsCredentialManagerStore,
+}
+
+
+def default_credential_store(platform_name: str | None = None) -> CredentialStore:
+    key = str(platform_name or sys.platform).strip().lower()
+    factory = _CREDENTIAL_STORE_TABLE.get(key, InMemoryCredentialStore)
+    return factory()

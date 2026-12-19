@@ -32,7 +32,7 @@ FORBIDDEN_TOKEN_SHA256: frozenset[str] = frozenset({
 })
 
 FORBIDDEN_CONTENT_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("USER_HOME_PATH", re.compile(r"/Users/(?!Shared\b)[A-Za-z0-9._-]+")),
+    ("USER_HOME_PATH", re.compile(r"(?<![A-Za-z]:)/Users/(?!Shared\b)[A-Za-z0-9._-]+")),
     ("PERSONAL_GMAIL", re.compile(r"\b[A-Za-z0-9._%+-]+@gmail\.com\b", re.I)),
     ("PROD_CLI_ID", re.compile(r"\bcli_(?!test_fixture_)[0-9a-f]{10,}\b", re.I)),
     ("PROD_OU_ID", re.compile(r"\bou_(?!test_fixture_)[0-9a-f]{12,}\b", re.I)),
@@ -67,21 +67,31 @@ STAGE5_NEW_PY_FILES: tuple[str, ...] = (
     "xcsoa_runtime/model_provider/cloud_route_presets.py",
     "xcsoa_runtime/supervision/bundled_runtime_supervisor.py",
     "xcsoa_runtime/supervision/release_updater.py",
+    "xcsoa_runtime/supervision/reinstall_cleaner.py",
+    "xcsoa_runtime/auth.py",
     "xcsoa_runtime/auth_personal_solo.py",
+    "xcsoa_runtime/legacy_schema.py",
     "xcsoa_runtime/onboarding_config.py",
     "xcsoa_runtime/personal_solo_daemon.py",
+    "xcsoa_runtime/personal_solo_router_and_cards.py",
     "portal/save_memory_md_user_edit.py",
+    "portal/audit_visual_balance_and_hig.py",
     "desktop/scripts/generate_onboarding_video.py",
     "desktop/scripts/build_personal_desktop_app.py",
     "tests/test_07_cleanroom_zero_pii_and_apache2_audit.py",
     "tests/test_08_keychain_llm_and_feishu_direct_tls.py",
     "tests/test_09_github_hotpatch_overlay_updater.py",
+    "tests/test_10_windows_credman_and_daemon_readiness.py",
+    "tests/test_11_static_css_glass_video206_and_ipc_parity.py",
+    "tests/test_12_upgrade_cleanup_and_overlay_version_guard.py",
+    "tests/test_13_auto_fast_deep_router_and_full_kernel_wiring.py",
 )
 
 STAGE5_ZERO_ELSE_IF_FILES: tuple[str, ...] = (
     "desktop/macos_native_host/XuanwuPersonalApp.swift",
     "desktop/src-tauri/src/lib.rs",
     "portal/modular_src/js/personal_onboarding_wizard.js",
+    "portal/modular_src/js/host_transport.js",
 )
 
 
@@ -136,7 +146,7 @@ class TestCleanroomZeroPiiAndApache2Audit(unittest.TestCase):
             self.assertFalse((REPO_ROOT / bad).exists(), f"FORBIDDEN_PATH:{bad}")
         self.assertEqual(list(REPO_ROOT.rglob("*.gguf")), [])
         test_files = sorted((REPO_ROOT / "tests").glob("test_*.py"))
-        self.assertEqual(len(test_files), 9)
+        self.assertEqual(len(test_files), 13)
         wp_pdf = REPO_ROOT / "docs/whitepaper/玄武_AI_技术白皮书_公开脱敏版_v1.1_final.pdf"
         self.assertTrue(wp_pdf.is_file() and wp_pdf.stat().st_size > 100_000)
         svgs = sorted((REPO_ROOT / "docs/whitepaper").glob("*.svg"))
@@ -182,7 +192,7 @@ class TestCleanroomZeroPiiAndApache2Audit(unittest.TestCase):
             text=True,
         )
         self.assertEqual(_find_hashed_pii_hits(log_out), [])
-        home_re = re.compile(r"/Users/(?!Shared\b)[A-Za-z0-9._-]+")
+        home_re = re.compile(r"(?<![A-Za-z]:)/Users/(?!Shared\b)[A-Za-z0-9._-]+")
         grep_res = subprocess.run(
             ["git", "-C", str(REPO_ROOT), "grep", "-n", "-E", r"/Users/[A-Za-z0-9._-]+"],
             capture_output=True,

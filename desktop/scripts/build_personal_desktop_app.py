@@ -410,7 +410,7 @@ def main() -> int:
     parser.add_argument("--llama-dir", default="")
     parser.add_argument("--gguf-path", default="")
     parser.add_argument("--python-runtime-dir", default="")
-    parser.add_argument("--version", default="1.0.0")
+    parser.add_argument("--version", default="1.0.1")
     parser.add_argument("--out-dir", default=str(repo_root / "desktop/dist_bundles"))
     args = parser.parse_args()
     report = build_personal_app(args)

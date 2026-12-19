@@ -6,8 +6,8 @@ production path is inferred, and unbound templates cannot execute.
 """
 from contextlib import contextmanager, closing
 from dataclasses import dataclass
-import fcntl
 import hashlib
+from xcsoa_runtime.platform.file_lock_compat import acquire_file_lock
 import hmac
 import json
 import os
@@ -154,7 +154,7 @@ def maintenance_lock(plan, *, existing=False):
         if not stat.S_ISREG(s.st_mode) or s.st_nlink != 1 or s.st_uid != os.getuid():
             raise BackupError('MAINTENANCE_LOCK_IDENTITY_INVALID')
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            acquire_file_lock(fd, non_blocking=True)
         except BlockingIOError:
             raise BackupError('MAINTENANCE_ALREADY_ACTIVE') from None
         yield

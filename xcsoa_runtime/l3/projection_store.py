@@ -168,7 +168,7 @@ class L3ProjectionStore:
         self.root.mkdir(parents=True, exist_ok=True)
         fd = os.open(str(self.root / ".l3_store.lock"), os.O_CREAT | os.O_RDWR, 0o600)
         try:
-            acquire_file_lock(fd, blocking=True)
+            acquire_file_lock(fd)
             yield
         finally:
             try:

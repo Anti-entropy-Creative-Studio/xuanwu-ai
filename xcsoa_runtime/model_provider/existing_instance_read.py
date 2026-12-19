@@ -9,7 +9,8 @@ import hashlib
 import time
 from pathlib import Path
 
-MODEL = json.loads((Path(__file__).resolve().parents[2] / 'config/model_profiles/historical.json').read_text())['p14']['model']
+_HIST_PATH = Path(__file__).resolve().parents[2] / 'config/model_profiles/historical.json'
+MODEL = json.loads(_HIST_PATH.read_text())['p14']['model'] if _HIST_PATH.is_file() else 'qwen4-35b-a3b'
 URL = 'ws://127.0.0.1:1234/llm'
 
 def strict_json(raw):

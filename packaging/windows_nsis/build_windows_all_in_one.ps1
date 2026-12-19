@@ -6,7 +6,7 @@
   embeddinggemma-300m-qat GGUF (external download, never committed to Git), and offline Retina 2K onboarding MP4.
 #>
 param(
-    [string]$Version = "1.0.0",
+    [string]$Version = "1.0.1",
     [string]$PythonStandaloneUrl = "https://github.com/astral-sh/python-build-standalone/releases/download/20251014/cpython-3.11.14+20251014-x86_64-pc-windows-msvc-install_only.tar.gz",
     [string]$LlamaWinZipUrl = "https://github.com/ggml-org/llama.cpp/releases/download/b13502/llama-b13502-bin-win-cpu-x64.zip",
     [string]$GgufUrl = "https://huggingface.co/ggml-org/embeddinggemma-300m-qat-q8_0-GGUF/resolve/main/embeddinggemma-300m-qat-Q8_0.gguf",
@@ -55,6 +55,7 @@ $Dirs = @(
     (Join-Path $StageDir "runtime\llama"),
     (Join-Path $StageDir "runtime\src"),
     (Join-Path $StageDir "models"),
+    (Join-Path $StageDir "www"),
     (Join-Path $StageDir "onboarding"),
     (Join-Path $StageDir "scripts"),
     $StageWwwDir,
@@ -106,6 +107,7 @@ $PortalDistHtml = Join-Path $RepoRoot "portal\dist\xuanwu_portal_v3_8_personal_s
 if (-not (Test-Path $PortalDistHtml)) {
     throw "PORTAL_DIST_HTML_MISSING:$PortalDistHtml"
 }
+Copy-Item -Force $PortalDistHtml (Join-Path $StageDir "www\index.html")
 Copy-Item -Force $PortalDistHtml (Join-Path $StageWwwDir "index.html")
 
 $BundledAssetsDir = Join-Path $RepoRoot "desktop\onboarding_assets"
@@ -133,6 +135,7 @@ $RequiredFiles = @(
     (Join-Path $StageDir "runtime\llama\llama-server.exe"),
     $TargetGguf,
     $TargetMp4,
+    (Join-Path $StageDir "www\index.html"),
     (Join-Path $StageWwwDir "index.html")
 )
 foreach ($req in $RequiredFiles) {

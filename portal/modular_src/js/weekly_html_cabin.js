@@ -603,12 +603,9 @@ export function initWeeklyHtmlCabin({ audioFoley } = {}) {
     streamOpens: 0
   };
 
-  if (!document.getElementById('xwWeeklyReportSharedCss')) {
-    const st = document.createElement('style');
-    st.id = 'xwWeeklyReportSharedCss';
-    st.textContent = buildScopedInAppCss();
-    document.head.appendChild(st);
-  }
+  // #xwWeeklyReportSharedCss is statically precompiled into <head> by build_v3_8_personal.py.
+  const _hasPrecompiledWeeklyCss = Boolean(document.getElementById('xwWeeklyReportSharedCss'));
+  void _hasPrecompiledWeeklyCss;
 
   function currentOrder() {
     return slotOrderForEdition(editionMode);

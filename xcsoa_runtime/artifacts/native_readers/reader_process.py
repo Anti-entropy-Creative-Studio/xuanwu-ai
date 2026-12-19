@@ -18,13 +18,17 @@ from native_readers.document import read_selected
 def main():
     request = json.loads(Path("request").read_bytes())
     # Hard limits apply to this worker and its optional fixed OCR child.
-    import resource
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    if sys.platform == "linux":
+    try:
+        import resource as _resource
+    except ImportError:
+        _resource = None
+    if _resource is not None:
+        _resource.setrlimit(_resource.RLIMIT_CORE, (0, 0))
+    if _resource is not None and sys.platform == "linux":
         ceiling = request["memory_bytes"]
-        _, existing = resource.getrlimit(resource.RLIMIT_AS)
-        memory = ceiling if existing == resource.RLIM_INFINITY else min(existing, ceiling)
-        resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
+        _, existing = _resource.getrlimit(_resource.RLIMIT_AS)
+        memory = ceiling if existing == _resource.RLIM_INFINITY else min(existing, ceiling)
+        _resource.setrlimit(_resource.RLIMIT_AS, (memory, memory))
     path = Path("input")
     digest, kind, value, media = read_selected(path, request["suffix"], request["operation"], request["locator"])
     receipt = {"protocol": "xuanwu.r02.read/1", "artifact_id": request["artifact_id"],

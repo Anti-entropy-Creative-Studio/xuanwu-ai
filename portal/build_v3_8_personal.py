@@ -1140,7 +1140,7 @@ LADDER_MARKUP = """  <div id="xw-top-ladder-dock" class="top-chrome-bar-dock" ar
             <svg class="xw-ico" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true"><rect x="3" y="2.2" width="10" height="11.6" rx="1.2"/><path d="M5.5 5.4h5M5.5 8.2h5M5.5 10.8h3.2"/></svg>
             周报实时 HTML 舱
           </span>
-          <span id="xwLadderWeeklyBadge" class="xw-rung-tag">企业版 · IDLE</span>
+          <span id="xwLadderWeeklyBadge" class="xw-rung-tag">个人版 · IDLE</span>
         </div>
         <div class="xw-rung-row">
           <button id="weeklyCabinOpenBtn" type="button" class="xw-ladder-btn">实时槽位预览</button>
@@ -1164,6 +1164,7 @@ LADDER_MARKUP = """  <div id="xw-top-ladder-dock" class="top-chrome-bar-dock" ar
           <button type="button" class="xw-ladder-chip" data-ladder-preset="qwen_dashscope">千问 Qwen</button>
           <button type="button" class="xw-ladder-chip" data-ladder-preset="openai">OpenAI</button>
           <button type="button" class="xw-ladder-chip" data-ladder-preset="anthropic">Anthropic</button>
+          <button id="ladderOpenOnboardingBtn" type="button" class="xw-ladder-btn">配置向导</button>
           <button id="apiKeyToggleBtn" type="button" class="xw-ladder-btn" style="margin-left:auto">API 密钥</button>
         </div>
       </div>
@@ -1191,13 +1192,12 @@ LADDER_MARKUP = """  <div id="xw-top-ladder-dock" class="top-chrome-bar-dock" ar
             <svg class="xw-ico" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true"><path d="M2.5 13h11"/><rect x="3.5" y="7.8" width="2" height="5.2"/><rect x="7" y="4.8" width="2" height="8.2"/><rect x="10.5" y="2.8" width="2" height="10.2"/></svg>
             呼吸、昼夜与更新舱
           </span>
-          <button id="ladderUpdateStatusBtn" type="button" class="xw-ladder-chip" style="height:20px;font-size:9.8px;padding:0 6px">Stable · v3.6</button>
+          <button id="ladderUpdateStatusBtn" type="button" class="xw-ladder-chip" style="height:20px;font-size:9.8px;padding:0 6px">检查更新 · v1.0.1</button>
         </div>
         <div class="xw-rung-row">
           <!-- [XUANWU_ENTERPRISE_" + r"ONLY_BEGIN:ladder_datalake_btn] -->
           <!-- [XUANWU_ENTERPRISE_" + r"ONLY_END:ladder_datalake_btn] -->
           <button id="themeToggleBtn" type="button" class="xw-ladder-btn">日间</button>
-          <button id="editionSwitchPill" type="button" class="xw-ladder-btn is-on">企业版</button>
           <button id="soundToggleBtn" type="button" class="xw-ladder-btn is-on">音效</button>
           <button id="studioToggleBtn" type="button" class="xw-ladder-btn">调校</button>
           <button id="stressTestBtn" type="button" class="xw-ladder-btn">压测</button>
@@ -1386,6 +1386,22 @@ def bundle(edition, stage):
     return out_js.read_text("utf-8")
 
 
+def _build_static_weekly_scoped_css():
+    raw_css = (MOD_DIR / "css/xuanwu_timing_warm_paper_v2.css").read_text("utf-8")
+    scoped = re.sub(r"^\s*:root\s*\{", ".xw-page-shell {", raw_css, count=1, flags=re.M)
+    scoped = re.sub(r"^\s*\*\s*\{\s*box-sizing\s*:\s*border-box;\s*\}", ".xw-page-shell, .xw-page-shell * { box-sizing: border-box; }", scoped, count=1, flags=re.M)
+    scoped = re.sub(r"^\s*body\s*\{", ".xw-wr-host-body {", scoped, count=1, flags=re.M)
+    scoped = re.sub(r"\.xw-page-shell,\s*section,\s*\.xw-kpi-card", ".xw-page-shell, .xw-page-shell section[data-xuanwu-slot], .xw-page-shell .xw-kpi-card", scoped)
+    scoped = scoped.replace('body[data-font-scale="comfort"]', '.xw-wr-host-body[data-font-scale="comfort"]')
+    scoped = re.sub(r'body\[data-theme="auto"\],\s*body\[data-theme="night"\]', '.xw-wr-host-body[data-theme="night"]', scoped)
+    cabin_src = (MOD_DIR / "js/weekly_html_cabin.js").read_text("utf-8")
+    extra_m = re.search(r"const COMFORT_AND_THEME_EXTRA_CSS = `([\s\S]*?)`;", cabin_src)
+    extra_css = extra_m.group(1) if extra_m else ""
+    host_m = re.search(r"const hostWrap = `([\s\S]*?)`;", cabin_src)
+    host_css = host_m.group(1) if host_m else ""
+    return f"{scoped}\n{extra_css}\n{host_css}"
+
+
 def assemble_shell(edition):
     html = BASE_SHELL.read_text("utf-8")
     meta = EDITIONS[edition]
@@ -1396,7 +1412,26 @@ def assemble_shell(edition):
     style_start = html.index("<style>") + len("<style>")
     style_end = html.index("</style>", style_start)
     typo_css, typo_stats = typography_pass_css(html[style_start:style_end])
-    html = html[:style_start] + typo_css + V35_CSS + "\n  " + html[style_end:]
+    static_onboard_css = (MOD_DIR / "css/personal_onboarding_static.css").read_text("utf-8")
+    weekly_scoped_css = _build_static_weekly_scoped_css()
+    desktop_boot_script = (
+        "<script>(function(){"
+        "var d=document.documentElement;"
+        "var isDesk=Boolean(window.__TAURI_INTERNALS__||window.__TAURI__||window.__XUANWU_NATIVE_HOST__"
+        "||(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.xuanwuIpc));"
+        "if(!isDesk)return;"
+        "d.classList.add('is-desktop-shell');"
+        "var ua=String(navigator.userAgent||'');"
+        "var isMac=/Macintosh|Mac OS X/i.test(ua)&&!/Windows/i.test(ua);"
+        "d.classList.add(isMac?'is-macos-overlay':'is-win-framed');"
+        "})();</script>"
+    )
+    precompiled_blocks = (
+        f"\n  <style id=\"xw-personal-onboard-css\">\n{static_onboard_css}\n  </style>"
+        f"\n  <style id=\"xwWeeklyReportSharedCss\">\n{weekly_scoped_css}\n  </style>"
+        f"\n  {desktop_boot_script}"
+    )
+    html = html[:style_start] + typo_css + V35_CSS + "\n  </style>" + precompiled_blocks + html[style_end + len("</style>"):]
 
     top_bar_re = re.compile(r'  <div class="top-chrome-bar">.*?  </div>', re.S)
     assert top_bar_re.search(html), "Could not locate .top-chrome-bar in v33_base_shell.html"
@@ -1588,13 +1623,13 @@ def main():
             "file": out_name,
             "bytes": len(blob),
             "sha256": hashlib.sha256(blob).hexdigest(),
-            "desktopPath": str(DESKTOP / out_name),
+            "relativePath": f"portal/dist/{out_name}",
             "enterpriseLeakCount": leak_count if edition == "personal_solo" else None,
             "enterpriseLeakHits": leak_hits if edition == "personal_solo" else None,
             "slot8Present": slot8_present,
             "strippedJsBlocks": data["stage"]["strippedBlocks"],
             "strippedHtmlBlocks": data["htmlBlocksStripped"],
-            "removedFiles": data["stage"]["removedFiles"],
+            "removedFileCount": len(data["stage"]["removedFiles"]),
             "typographyPass": {**data["typography"], "inlineStyles": data["stage"]["inlineTypography"]},
             "bundleChars": data["bundleChars"],
             **invariants,

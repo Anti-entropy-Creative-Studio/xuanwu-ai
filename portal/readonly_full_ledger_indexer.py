@@ -28,7 +28,7 @@ _REPO_PARENT = Path(__file__).resolve().parents[1]
 if str(_REPO_PARENT) not in sys.path:
     sys.path.insert(0, str(_REPO_PARENT))
 
-from xcsoa_runtime.platform.platform_paths import XuanwuPlatformPaths
+from xcsoa_runtime.platform.platform_paths import XuanwuPlatformPaths, sqlite_readonly_uri
 
 _PATHS = XuanwuPlatformPaths()
 TZ_CN = datetime.timezone(datetime.timedelta(hours=8))
@@ -164,7 +164,7 @@ def has_media_marker(raw: Any) -> bool:
 def ro_query_all(db_path: Path, sql: str, params: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
     if not db_path.is_file():
         return []
-    uri = f"file:{urllib.parse.quote(str(db_path))}?mode=ro&immutable=1"
+    uri = sqlite_readonly_uri(db_path, immutable=True)
     conn = sqlite3.connect(uri, uri=True)
     try:
         return conn.execute(sql, params).fetchall()
@@ -1776,5 +1776,339 @@ def main() -> int:
     return 0
 
 
+# ---------------------------------------------------------------------------
+# WP-5.2-5: Pure-Python Personal Solo 6-Cabin Disk Ledger Bridge (Zero Node.js)
+# ---------------------------------------------------------------------------
+def _first_existing(base: Path, rels: tuple[str, ...]) -> Path:
+    for rel in rels:
+        cand = base / rel
+        if cand.is_file():
+            return cand
+    return base / rels[0]
+
+
+def _read_solo_messages(data_root: Path, limit: int = 80) -> list[dict[str, Any]]:
+    ledger = _first_existing(data_root, ("ledger.db", "R3/Workspace/ledger.db"))
+    rows = ro_query_all(
+        ledger,
+        "SELECT message_id, chat_id, sender_id, role, content, msg_type, created_at_ms, epoch_id "
+        "FROM messages ORDER BY created_at_ms DESC LIMIT ?",
+        (limit,),
+    )
+    items: list[dict[str, Any]] = []
+    for r in rows:
+        items.append({
+            "message_id": str(r[0] or ""),
+            "chat_id": str(r[1] or ""),
+            "sender_id": str(r[2] or ""),
+            "role": str(r[3] or "user"),
+            "content": sanitize_wire_text(r[4]),
+            "msg_type": str(r[5] or "text"),
+            "created_at_ms": int(r[6] or 0),
+            "timestamp": fmt_ms_cn(r[6]),
+            "epoch_id": str(r[7] or ""),
+        })
+    return items
+
+
+def _read_solo_outputs(data_root: Path, limit: int = 80) -> list[dict[str, Any]]:
+    out_db = _first_existing(data_root, ("output.sqlite", "R3/Workspace/output.sqlite"))
+    rows = ro_query_all(
+        out_db,
+        "SELECT output_id, message_id, model_slot, model_name, reply_text, latency_ms, "
+        "prompt_tokens, completion_tokens, cached_tokens, created_at_ms "
+        "FROM outputs ORDER BY created_at_ms DESC LIMIT ?",
+        (limit,),
+    )
+    items: list[dict[str, Any]] = []
+    for r in rows:
+        items.append({
+            "output_id": str(r[0] or ""),
+            "message_id": str(r[1] or ""),
+            "model_slot": str(r[2] or "FAST"),
+            "model_name": str(r[3] or ""),
+            "reply_text": sanitize_wire_text(r[4]),
+            "latency_ms": int(r[5] or 0),
+            "prompt_tokens": int(r[6] or 0),
+            "completion_tokens": int(r[7] or 0),
+            "cached_tokens": int(r[8] or 0),
+            "created_at_ms": int(r[9] or 0),
+            "timestamp": fmt_ms_cn(r[9]),
+        })
+    return items
+
+
+def _read_solo_memory_entries(data_root: Path) -> list[dict[str, Any]]:
+    mem_path = data_root / "PersonVault" / "owner" / "MEMORY.md"
+    if not mem_path.is_file():
+        return []
+    entries: list[dict[str, Any]] = []
+    for raw in mem_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = MEMORY_LINE_RE.match(raw)
+        if m:
+            entries.append({
+                "id": m.group("id"),
+                "kind": m.group("kind"),
+                "date": str(m.group("date") or ""),
+                "text": sanitize_wire_text(m.group("body")),
+            })
+    return entries
+
+
+def _compute_personal_cursor(data_root: Path) -> dict[str, Any]:
+    watched = (
+        data_root / "ledger.db",
+        data_root / "output.sqlite",
+        data_root / "recent_highlights.jsonl",
+        data_root / "PersonVault/owner/MEMORY.md",
+        data_root / "config/onboarding_config.json",
+        data_root / "locks/personal_solo_daemon_status.json",
+    )
+    h = hashlib.sha256()
+    max_mt = 0
+    for p in watched:
+        st = p.stat() if p.exists() else None
+        sz = st.st_size if st else 0
+        mt = int(st.st_mtime * 1000) if st else 0
+        max_mt = max(max_mt, mt)
+        h.update(f"{p.name}={sz}:{mt}\n".encode("utf-8"))
+    return {
+        "ok": True,
+        "source": "PERSONAL_SOLO_DISK_LEDGER",
+        "cursor_digest": h.hexdigest()[:24],
+        "changed_at_ms": max_mt,
+        "file_count": len(watched),
+    }
+
+
+def _query_dialogue_route(data_root: Path) -> dict[str, Any]:
+    msgs = _read_solo_messages(data_root, 80)
+    outs = _read_solo_outputs(data_root, 80)
+    out_by_msg = {o["message_id"]: o for o in outs}
+    highlights = read_jsonl_tail(_first_existing(data_root, ("recent_highlights.jsonl", "R3/Workspace/recent_highlights.jsonl")))
+    live_items = [
+        {
+            "id": m["message_id"],
+            "badge": f"{m['timestamp'] or '-'} · {m['msg_type']}",
+            "meta": f"{m['epoch_id'] or 'EP-LIVE'} · {m['message_id']}",
+            "title": f"用户：{m['content'][:180]}",
+            "detail": f"玄武回复：{out_by_msg[m['message_id']]['reply_text'][:220]}" if m["message_id"] in out_by_msg else "状态：已入 L1 账本",
+        }
+        for m in msgs
+    ]
+    return {
+        "ok": True,
+        "source": "PERSONAL_SOLO_DISK_LEDGER",
+        "scope": "personal",
+        "liveMessageItems": live_items,
+        "ctxEpochItems": highlights[-20:],
+        "nodes": {
+            "receipt_ledger": {"metric": f"{len(msgs)} 条 L1 实录", "status": "ACTIVE"},
+            "taint_fence": {"metric": "单用户本机物理隔离", "status": "ACTIVE"},
+            "topic_fold": {"metric": f"{len(highlights)} 条近期摘记", "status": "ACTIVE"},
+            "readonly_archive": {"metric": f"{len(outs)} 条输出回执", "status": "ACTIVE"},
+        },
+    }
+
+
+def _query_memory_route(data_root: Path) -> dict[str, Any]:
+    entries = _read_solo_memory_entries(data_root)
+    user_cnt = sum(1 for e in entries if e["kind"] == "USER_EDIT")
+    cur_cnt = sum(1 for e in entries if e["kind"] == "AGENT_CURATED")
+    return {
+        "ok": True,
+        "source": "PERSONAL_SOLO_DISK_LEDGER",
+        "scope": "personal",
+        "vaultEntries": entries,
+        "nodes": {
+            "vault_isolation": {"metric": "PersonVault/owner 独享", "status": "ACTIVE"},
+            "tone_sovereignty": {"metric": f"USER_EDIT {user_cnt} 条", "status": "ACTIVE"},
+            "curated_prefs": {"metric": f"AGENT_CURATED {cur_cnt} 条", "status": "ACTIVE"},
+        },
+    }
+
+
+def _query_task_route(data_root: Path) -> dict[str, Any]:
+    outbox = data_root / "R3/Workspace/M11_OUTBOX.sqlite"
+    cnt = ro_scalar(outbox, "SELECT COUNT(*) FROM sqlite_master WHERE type='table'", 0)
+    msgs = _read_solo_messages(data_root, 20)
+    return {
+        "ok": True,
+        "source": "PERSONAL_SOLO_DISK_LEDGER",
+        "scope": "active",
+        "tasks": [],
+        "nodes": {
+            "obligation_compile": {"metric": f"{len(msgs)} 轮对话追踪", "status": "ACTIVE"},
+            "workid_lineage": {"metric": f"Outbox 表 {cnt} 张", "status": "ACTIVE"},
+            "evidence_gate": {"metric": "mode=ro&immutable=1", "status": "ACTIVE"},
+        },
+    }
+
+
+def _query_skill_route(data_root: Path) -> dict[str, Any]:
+    skills_dir = data_root / "skills"
+    custom = [p.name for p in sorted(skills_dir.iterdir())] if skills_dir.is_dir() else []
+    return {
+        "ok": True,
+        "source": "PERSONAL_SOLO_DISK_LEDGER",
+        "scope": "builtin",
+        "skills": custom,
+        "nodes": {
+            "three_domain_vault": {"metric": f"内置 + {len(custom)} 自建", "status": "ACTIVE"},
+            "l0_index_resident": {"metric": "L0 常驻索引就绪", "status": "ACTIVE"},
+            "gate4_protocol_check": {"metric": "零外部依赖校验", "status": "ACTIVE"},
+        },
+    }
+
+
+def _query_observe_route(data_root: Path) -> dict[str, Any]:
+    outs = _read_solo_outputs(data_root, 200)
+    prompt_tok = sum(o["prompt_tokens"] for o in outs)
+    cached_tok = sum(o["cached_tokens"] for o in outs)
+    hit_pct = round((cached_tok / prompt_tok) * 100.0, 1) if prompt_tok > 0 else 0.0
+    avg_ms = int(round(sum(o["latency_ms"] for o in outs) / len(outs))) if outs else 0
+    return {
+        "ok": True,
+        "source": "PERSONAL_SOLO_DISK_LEDGER",
+        "scope": "live",
+        "metrics": {
+            "reply_count": len(outs),
+            "prompt_tokens": prompt_tok,
+            "cached_tokens": cached_tok,
+            "kv_cache_hit_pct": hit_pct,
+            "avg_latency_ms": avg_ms,
+        },
+        "nodes": {
+            "health_snapshot": {"metric": f"{len(outs)} 次推理实录", "status": "ACTIVE"},
+            "compute_bulkhead": {"metric": f"均耗时 {avg_ms} ms", "status": "ACTIVE"},
+            "kv_cache_guard": {"metric": f"缓存命中 {hit_pct}%", "status": "ACTIVE"},
+            "source_lineage_audit": {"metric": "64 分片可溯源", "status": "ACTIVE"},
+        },
+    }
+
+
+def _query_connect_route(data_root: Path) -> dict[str, Any]:
+    cfg = read_json_safe(data_root / "config/onboarding_config.json") or {}
+    daemon = read_json_safe(data_root / "locks/personal_solo_daemon_status.json") or {}
+    done = (data_root / "config/onboarding_completed.json").is_file()
+    st_text = str(daemon.get("state") or ("READY" if done else "UNCONFIGURED"))
+    return {
+        "ok": True,
+        "source": "PERSONAL_SOLO_DISK_LEDGER",
+        "scope": "feishu",
+        "daemon": daemon,
+        "config_preview": {
+            "preset": str(cfg.get("preset") or ""),
+            "fast_model_name": str(cfg.get("fast_model_name") or cfg.get("model_name") or ""),
+            "deep_model_name": str(cfg.get("deep_model_name") or ""),
+            "feishu_app_id": mask_id(str(cfg.get("feishu_app_id") or "")),
+        },
+        "nodes": {
+            "auth_registry": {"metric": "OS 原生钥匙串/凭据库", "status": "ACTIVE"},
+            "local_privacy_shield": {"metric": "端口 :48776 / :11234 隔离", "status": "ACTIVE"},
+            "ws_heartbeat": {"metric": st_text, "status": "ACTIVE" if st_text == "CONNECTED" else "STANDBY"},
+            "onboarding_once": {"metric": "已完成" if done else "待配置", "status": "ACTIVE" if done else "STANDBY"},
+        },
+    }
+
+
+def _query_flt_lineage_route(data_root: Path) -> dict[str, Any]:
+    lineage_dir = data_root / "R3/Workspace/Shards/lineage_index"
+    records: list[dict[str, Any]] = []
+    if lineage_dir.is_dir():
+        for fp in sorted(lineage_dir.glob("*.jsonl"))[:64]:
+            records.extend(read_jsonl_tail(fp, max_bytes=131072))
+    return {
+        "ok": True,
+        "source": "PERSONAL_SOLO_DISK_LEDGER",
+        "records": records[-60:],
+        "total": len(records),
+    }
+
+
+def _query_weekly_route(data_root: Path) -> dict[str, Any]:
+    msgs = _read_solo_messages(data_root, 50)
+    outs = _read_solo_outputs(data_root, 50)
+    return {
+        "ok": True,
+        "source": "PERSONAL_SOLO_DISK_LEDGER",
+        "edition": "PERSONAL_SOLO_WEEKLY",
+        "message_count": len(msgs),
+        "output_count": len(outs),
+        "generated_at": datetime.datetime.now(TZ_CN).strftime("%Y-%m-%d %H:%M:%S +08:00"),
+    }
+
+
+_PERSONAL_ROUTE_TABLE = {
+    "/api/readonly/live-cursor": _compute_personal_cursor,
+    "/api/readonly/dialogue-state": _query_dialogue_route,
+    "/api/readonly/memory-state": _query_memory_route,
+    "/api/readonly/task-state": _query_task_route,
+    "/api/readonly/skill-state": _query_skill_route,
+    "/api/readonly/observe-state": _query_observe_route,
+    "/api/readonly/connect-state": _query_connect_route,
+    "/api/readonly/flt-lineage": _query_flt_lineage_route,
+    "/api/readonly/weekly-report-state": _query_weekly_route,
+    "/api/bridge/v1/workspace/weekly-html/live": _query_weekly_route,
+}
+
+
+def query_personal_route(route: str, data_root: Path) -> dict[str, Any]:
+    clean_route = str(route or "").split("?", 1)[0].strip()
+    handler = _PERSONAL_ROUTE_TABLE.get(clean_route)
+    if handler is None:
+        return {"ok": False, "source": "PERSONAL_SOLO_DISK_LEDGER", "error": "UNKNOWN_ROUTE", "route": clean_route}
+    return handler(data_root)
+
+
+def _serve_personal_ro_http(bind_spec: str, data_root: Path) -> int:
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    host, _, raw_port = bind_spec.partition(":")
+    bind_host = host.strip() or "127.0.0.1"
+    bind_port = int(raw_port) if raw_port.isdigit() else 8775
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            payload = query_personal_route(self.path, data_root)
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(200 if payload.get("ok") else 404)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, fmt: str, *args: Any) -> None:
+            _ = (fmt, args)
+
+    srv = ThreadingHTTPServer((bind_host, bind_port), _Handler)
+    try:
+        srv.serve_forever()
+    finally:
+        srv.server_close()
+    return 0
+
+
+def _cli_entry(argv: list[str] | None = None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Xuanwu AI strict read-only full-ledger indexer")
+    parser.add_argument("--query-route", default="")
+    parser.add_argument("--data-root", default="")
+    parser.add_argument("--serve-personal-ro", default="")
+    args, _unknown = parser.parse_known_args(argv)
+    target_root = Path(args.data_root).expanduser() if args.data_root else STUDIO_DATA
+    if args.serve_personal_ro:
+        return _serve_personal_ro_http(args.serve_personal_ro, target_root)
+    if args.query_route:
+        res = query_personal_route(args.query_route, target_root)
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(encoding="utf-8")
+        sys.stdout.write(json.dumps(res, ensure_ascii=False))
+        return 0
+    return main()
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(_cli_entry())

@@ -12,6 +12,9 @@ private let FORBIDDEN_PORTS: Set<Int> = [8000, 1234]
 private let DEFAULT_PERSONAL_ASSET_PORT: UInt16 = 48776
 private let DEFAULT_PERSONAL_EMBEDDING_PORT: Int = 11234
 private let DEFAULT_PERSONAL_KEYCHAIN_SERVICE = "ai.xuanwu.personal.credentials"
+private let BUILTIN_APP_VERSION = "1.0.1"
+private let PERSONAL_VERSION_STR = "1.0.1-personal-solo"
+private let LOCAL_ASSET_CSP = "default-src 'self' http://127.0.0.1:48776 http://127.0.0.1:11234 ipc: http://ipc.localhost tauri: data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' http://127.0.0.1:48776 data: blob:; media-src 'self' http://127.0.0.1:48776 data: blob:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:48776 http://127.0.0.1:11234 ipc: http://ipc.localhost"
 
 private let ASSET_MIME_TABLE: [String: String] = [
     "html": "text/html; charset=utf-8",
@@ -38,6 +41,7 @@ private let ASSET_MIME_TABLE: [String: String] = [
 
 private let TAURI_POLYFILL_JS = """
 (function() {
+  window.__XUANWU_NATIVE_HOST__ = true;
   if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function') return;
   let seq = 0;
   const pending = new Map();
@@ -411,19 +415,159 @@ final class PersonalFeishuWsSupervisor {
     }
 }
 
+private func parseSemverTuple(_ raw: String) -> (Int, Int, Int) {
+    var nums: [Int] = []
+    var buf = ""
+    for ch in raw {
+        if ch >= "0" && ch <= "9" {
+            buf.append(ch)
+            continue
+        }
+        if !buf.isEmpty {
+            if let n = Int(buf) { nums.append(n) }
+            buf = ""
+            if nums.count >= 3 { break }
+        }
+    }
+    if !buf.isEmpty && nums.count < 3, let n = Int(buf) {
+        nums.append(n)
+    }
+    let maj = nums.count > 0 ? nums[0] : 0
+    let min = nums.count > 1 ? nums[1] : 0
+    let pat = nums.count > 2 ? nums[2] : 0
+    return (maj, min, pat)
+}
+
+private func isOverlayTagStale(_ tag: String) -> Bool {
+    return parseSemverTuple(tag) <= parseSemverTuple(BUILTIN_APP_VERSION)
+}
+
+private func quarantineStaleOverlayPointer(dataDir: URL, ptrUrl: URL) {
+    let tsMs = Int64(Date().timeIntervalSince1970 * 1000)
+    let backup = dataDir.appendingPathComponent("releases/quarantined_active_release_\(tsMs).json")
+    try? FileManager.default.moveItem(at: ptrUrl, to: backup)
+}
+
 private func resolveActiveOverlayPaths() -> (wwwDir: URL?, srcDir: URL?, tag: String) {
-    let ptrUrl = resolvePersonalDataDir().appendingPathComponent("releases/active_release.json")
+    let dataDir = resolvePersonalDataDir()
+    let ptrUrl = dataDir.appendingPathComponent("releases/active_release.json")
     guard let data = try? Data(contentsOf: ptrUrl),
           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
         return (nil, nil, "builtin")
     }
     let fm = FileManager.default
-    let tag = String(describing: obj["tag"] ?? "builtin")
+    let rawTag = (obj["active_tag"] as? String) ?? (obj["tag"] as? String) ?? (obj["version"] as? String) ?? ""
+    let tag = rawTag.trimmingCharacters(in: .whitespacesAndNewlines)
+    if isOverlayTagStale(tag) {
+        quarantineStaleOverlayPointer(dataDir: dataDir, ptrUrl: ptrUrl)
+        return (nil, nil, "builtin")
+    }
     let rawWww = String(describing: obj["www_dir"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     let rawSrc = String(describing: obj["src_dir"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     let wwwUrl = (!rawWww.isEmpty && fm.fileExists(atPath: rawWww + "/index.html")) ? URL(fileURLWithPath: rawWww) : nil
     let srcUrl = (!rawSrc.isEmpty && fm.fileExists(atPath: rawSrc + "/xcsoa_runtime/personal_solo_daemon.py")) ? URL(fileURLWithPath: rawSrc) : nil
     return (wwwUrl, srcUrl, tag)
+}
+
+private func runSecurityHelper(_ toolArgs: [String]) -> (Int32, String) {
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+    proc.arguments = toolArgs
+    let pipe = Pipe()
+    proc.standardOutput = pipe
+    proc.standardError = Pipe()
+    try? proc.run()
+    proc.waitUntilExit()
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    let out = (String(data: data, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    return (proc.terminationStatus, out)
+}
+
+private func isSecretMissingOrCorrupt(_ val: String) -> Bool {
+    return val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || val.contains("\0") || val.contains("\u{FFFD}")
+}
+
+private func clearDirChildrenSafe(_ dir: URL) {
+    let fm = FileManager.default
+    guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+    for item in items {
+        try? fm.removeItem(at: item)
+    }
+}
+
+private func reconcileVersionUpgradeAndClean() -> Bool {
+    let fm = FileManager.default
+    let dataDir = resolvePersonalDataDir()
+    let cfgDir = dataDir.appendingPathComponent("config")
+    let locksDir = dataDir.appendingPathComponent("locks")
+    try? fm.createDirectory(at: cfgDir, withIntermediateDirectories: true)
+
+    let bootFile = cfgDir.appendingPathComponent("host_boot_version.json")
+    var prevVersion = "0.0.0"
+    if let data = try? Data(contentsOf: bootFile),
+       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+       let v = obj["version"] as? String {
+        prevVersion = v
+    }
+    let upgraded = parseSemverTuple(prevVersion) < parseSemverTuple(BUILTIN_APP_VERSION)
+
+    // 1. Overlay Version Guard: always quarantine active_release.json when tag <= BUILTIN_APP_VERSION.
+    _ = resolveActiveOverlayPaths()
+
+    // 2. On version upgrade: stop lingering old daemon, clear stale locks & WKWebView HTTP disk caches.
+    if upgraded {
+        let statusFile = locksDir.appendingPathComponent("personal_solo_daemon_status.json")
+        if let sd = try? Data(contentsOf: statusFile),
+           let so = try? JSONSerialization.jsonObject(with: sd) as? [String: Any],
+           let oldPid = so["pid"] as? Int,
+           oldPid > 0 && pid_t(oldPid) != getpid() {
+            reapProcessGroup(pid_t(oldPid))
+        }
+        clearDirChildrenSafe(locksDir)
+        let cacheTypes: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
+        WKWebsiteDataStore.default().removeData(ofTypes: cacheTypes, modifiedSince: Date.distantPast) {}
+    }
+
+    // 3. Heal v1.0.0 false-positive onboarding_completed.json when native Keychain secrets are missing/corrupt.
+    var healed = false
+    let markerUrl = cfgDir.appendingPathComponent("onboarding_completed.json")
+    if fm.fileExists(atPath: markerUrl.path) {
+        var routeId = ""
+        if let cd = try? Data(contentsOf: cfgDir.appendingPathComponent("onboarding_config.json")),
+           let co = try? JSONSerialization.jsonObject(with: cd) as? [String: Any] {
+            routeId = ((co["model_route_id"] as? String) ?? (co["preset"] as? String) ?? "").lowercased()
+        }
+        let localRoutes: Set<String> = ["local_omlx", "local_ollama", "local_lmstudio"]
+        let isLocal = localRoutes.contains(routeId)
+        let (fCode, fSec) = runSecurityHelper(["find-generic-password", "-s", DEFAULT_PERSONAL_KEYCHAIN_SERVICE, "-a", "feishu_app_secret", "-w"])
+        let (mCode, mKey) = runSecurityHelper(["find-generic-password", "-s", DEFAULT_PERSONAL_KEYCHAIN_SERVICE, "-a", "model_api_key", "-w"])
+        let feishuBad = (fCode != 0) || isSecretMissingOrCorrupt(fSec)
+        let modelBad = !isLocal && ((mCode != 0) || isSecretMissingOrCorrupt(mKey))
+        if feishuBad && fCode == 0 {
+            _ = runSecurityHelper(["delete-generic-password", "-s", DEFAULT_PERSONAL_KEYCHAIN_SERVICE, "-a", "feishu_app_secret"])
+        }
+        if modelBad && mCode == 0 {
+            _ = runSecurityHelper(["delete-generic-password", "-s", DEFAULT_PERSONAL_KEYCHAIN_SERVICE, "-a", "model_api_key"])
+        }
+        if feishuBad || modelBad {
+            let bakUrl = cfgDir.appendingPathComponent("onboarding_completed.v1_0_0_invalid.bak")
+            try? fm.removeItem(at: bakUrl)
+            try? fm.moveItem(at: markerUrl, to: bakUrl)
+            healed = true
+        }
+    }
+
+    let bootObj: [String: Any] = [
+        "version": BUILTIN_APP_VERSION,
+        "previous_version": prevVersion,
+        "upgraded": upgraded,
+        "onboarding_healed": healed,
+        "updated_at_ms": Int64(Date().timeIntervalSince1970 * 1000)
+    ]
+    if let d = try? JSONSerialization.data(withJSONObject: bootObj, options: [.prettyPrinted, .sortedKeys]) {
+        try? d.write(to: bootFile, options: .atomic)
+    }
+    return healed
 }
 
 final class PersonalDaemonSupervisor {
@@ -504,6 +648,42 @@ final class PersonalDaemonSupervisor {
         return true
     }
 
+    func currentPid() -> pid_t {
+        lock.lock()
+        defer { lock.unlock() }
+        return childPid
+    }
+
+    func waitForDaemonConnected(appId: String, expectedPid: pid_t, timeoutSec: Double = 12.0) -> (Bool, String) {
+        let statusUrl = resolvePersonalDataDir().appendingPathComponent("locks/personal_solo_daemon_status.json")
+        let deadline = Date().addingTimeInterval(timeoutSec)
+        var lastError = "守护进程在 \(Int(timeoutSec)) 秒内未上报 CONNECTED 心跳状态"
+        while Date() < deadline {
+            if let data = try? Data(contentsOf: statusUrl),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                let st = String(describing: obj["state"] ?? "")
+                let stApp = String(describing: obj["feishu_app_id"] ?? "")
+                let stPid = (obj["pid"] as? Int) ?? 0
+                let hbMs = (obj["heartbeat_ts_ms"] as? Int64) ?? Int64((obj["heartbeat_ts_ms"] as? Int) ?? 0)
+                let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+                let fresh = (hbMs > 0) && (nowMs - hbMs <= 15_000)
+                if st == "CONNECTED" && stApp == appId && (expectedPid <= 0 || pid_t(stPid) == expectedPid) && fresh && isPidAlive(pid_t(stPid)) {
+                    return (true, "本地飞书守护进程已真实建连并保持心跳在线")
+                }
+                let errMsg = String(describing: obj["last_error"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !errMsg.isEmpty { lastError = errMsg }
+                if st == "STOPPED" && (expectedPid <= 0 || pid_t(stPid) == expectedPid) {
+                    return (false, lastError)
+                }
+            }
+            if expectedPid > 0 && !isPidAlive(expectedPid) {
+                return (false, "守护进程提前退出：\(lastError)")
+            }
+            usleep(250_000)
+        }
+        return (false, lastError)
+    }
+
     func stop() {
         lock.lock()
         let pid = childPid
@@ -520,6 +700,7 @@ final class XuanwuPersonalIpcRouter: NSObject, WKScriptMessageHandler {
     let embeddingSupervisor: PersonalEmbeddingSupervisor
     let feishuWsSupervisor: PersonalFeishuWsSupervisor
     let daemonSupervisor: PersonalDaemonSupervisor
+    var bootOnboardingHealed: Bool = false
 
     init(
         embeddingSupervisor: PersonalEmbeddingSupervisor,
@@ -602,9 +783,11 @@ final class XuanwuPersonalIpcRouter: NSObject, WKScriptMessageHandler {
         let resolvedFast = fastModel.isEmpty ? legacyModel : fastModel
         let deepRaw = strParam(params, "deep_model_name")
         let resolvedDeep = deepRaw.isEmpty ? resolvedFast : deepRaw
+        let presetVal = strParam(params, "preset")
         let payload: [String: Any] = [
             "edition": "personal_solo",
-            "preset": strParam(params, "preset"),
+            "preset": presetVal,
+            "model_route_id": presetVal,
             "model_base_url": strParam(params, "model_base_url"),
             "model_name": resolvedFast,
             "fast_model_name": resolvedFast,
@@ -626,7 +809,140 @@ final class XuanwuPersonalIpcRouter: NSObject, WKScriptMessageHandler {
         try? FileManager.default.createDirectory(at: lockDir, withIntermediateDirectories: true)
         let appSecret = readKeychainSecret("feishu_app_secret")
         daemonSupervisor.stop()
-        return feishuWsSupervisor.connectPreHandshake(appId: appId, appSecret: appSecret)
+        let pre = feishuWsSupervisor.connectPreHandshake(appId: appId, appSecret: appSecret)
+        let preOk = (pre["ok"] as? Bool) ?? false
+        if !preOk { return pre }
+        if daemonSupervisor.resolveBundledPythonAndSrc(resourceDir: Bundle.main.resourceURL) != nil {
+            let started = daemonSupervisor.startIfConfigured(
+                resourceDir: Bundle.main.resourceURL,
+                appId: appId,
+                feishuWs: feishuWsSupervisor
+            )
+            if !started {
+                return [
+                    "ok": false,
+                    "status": "本地守护进程启动失败",
+                    "feishu_app_id": appId,
+                    "message": "飞书凭证已校验，但本地守护进程拉起失败"
+                ]
+            }
+            let (ready, detail) = daemonSupervisor.waitForDaemonConnected(
+                appId: appId,
+                expectedPid: daemonSupervisor.currentPid(),
+                timeoutSec: 12.0
+            )
+            if !ready {
+                return [
+                    "ok": false,
+                    "status": "本地飞书守护未就绪",
+                    "feishu_app_id": appId,
+                    "message": "本地飞书长连接守护未进入在线心跳态：\(detail)"
+                ]
+            }
+            return [
+                "ok": true,
+                "status": "飞书网关长连接已在线",
+                "feishu_app_id": appId,
+                "message": "本地飞书守护进程已真实建连并保持心跳在线，请回飞书后台保存事件与回调"
+            ]
+        }
+        return pre
+    }
+
+    private func handleOnboardingState() -> [String: Any] {
+        let cfgDir = resolvePersonalDataDir().appendingPathComponent("config")
+        let completed = FileManager.default.fileExists(atPath: cfgDir.appendingPathComponent("onboarding_completed.json").path)
+        var configObj: [String: Any] = [:]
+        if let d = try? Data(contentsOf: cfgDir.appendingPathComponent("onboarding_config.json")),
+           let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+            configObj = o
+        }
+        return [
+            "ok": true,
+            "completed": completed,
+            "onboarding_healed": bootOnboardingHealed,
+            "builtin_version": BUILTIN_APP_VERSION,
+            "config": configObj
+        ]
+    }
+
+    private func handleResetCache(_ params: [String: Any]) -> [String: Any] {
+        let modeRaw = strParam(params, "mode")
+        let mode = modeRaw.isEmpty ? "reset-keep-ledger" : modeRaw
+        daemonSupervisor.stop()
+        feishuWsSupervisor.disconnect()
+        let dataDir = resolvePersonalDataDir()
+        assetServer?.setOverlayRoot(nil)
+        DispatchQueue.main.async {
+            let cacheTypes: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
+            WKWebsiteDataStore.default().removeData(ofTypes: cacheTypes, modifiedSince: Date.distantPast) {}
+        }
+        if let (pyBin, pyPath) = daemonSupervisor.resolveBundledPythonAndSrc(resourceDir: Bundle.main.resourceURL) {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: pyBin)
+            proc.arguments = [
+                "-B", "-m", "xcsoa_runtime.supervision.reinstall_cleaner",
+                "--mode", mode,
+                "--data-root", dataDir.path,
+                "--builtin-version", BUILTIN_APP_VERSION
+            ]
+            var env = ProcessInfo.processInfo.environment
+            env["PYTHONPATH"] = pyPath
+            env["XUANWU_DATA_DIR"] = dataDir.path
+            proc.environment = env
+            let outPipe = Pipe()
+            proc.standardOutput = outPipe
+            proc.standardError = Pipe()
+            if (try? proc.run()) != nil {
+                proc.waitUntilExit()
+                let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+                if proc.terminationStatus == 0,
+                   let parsed = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
+                    return parsed
+                }
+            }
+        }
+        clearDirChildrenSafe(dataDir.appendingPathComponent("locks"))
+        let ptrUrl = dataDir.appendingPathComponent("releases/active_release.json")
+        if FileManager.default.fileExists(atPath: ptrUrl.path) {
+            quarantineStaleOverlayPointer(dataDir: dataDir, ptrUrl: ptrUrl)
+        }
+        let marker = dataDir.appendingPathComponent("config/onboarding_completed.json")
+        if FileManager.default.fileExists(atPath: marker.path) {
+            let bak = dataDir.appendingPathComponent("config/onboarding_completed.reset.bak")
+            try? FileManager.default.removeItem(at: bak)
+            try? FileManager.default.moveItem(at: marker, to: bak)
+        }
+        return ["ok": true, "mode": mode, "builtin_version": BUILTIN_APP_VERSION, "fallback": "NATIVE_SWIFT_CLEANER"]
+    }
+
+    private func queryPersonalReadonlyIndexer(route: String) -> Any? {
+        let fm = FileManager.default
+        let resDir = Bundle.main.resourceURL
+        let env = ProcessInfo.processInfo.environment
+        let envSc = env["XUANWU_READONLY_INDEXER_SCRIPT"] ?? ""
+        let bundleSc = resDir?.appendingPathComponent("scripts/readonly_full_ledger_indexer.py").path ?? ""
+        let scriptPath = fm.isReadableFile(atPath: envSc) ? envSc : (fm.isReadableFile(atPath: bundleSc) ? bundleSc : "")
+        guard !scriptPath.isEmpty,
+              let (pyBin, pyPath) = daemonSupervisor.resolveBundledPythonAndSrc(resourceDir: resDir) else {
+            return nil
+        }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: pyBin)
+        proc.arguments = ["-B", scriptPath, "--query-route", route, "--data-root", resolvePersonalDataDir().path]
+        var childEnv = env
+        childEnv["PYTHONPATH"] = pyPath
+        childEnv["XUANWU_DATA_DIR"] = resolvePersonalDataDir().path
+        childEnv["XUANWU_EDITION"] = "personal_solo"
+        proc.environment = childEnv
+        let outPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = Pipe()
+        do { try proc.run() } catch { return nil }
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0 else { return nil }
+        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+        return try? JSONSerialization.jsonObject(with: outData)
     }
 
     private func handleSelfCheck(_ params: [String: Any]) -> [String: Any] {
@@ -644,10 +960,21 @@ final class XuanwuPersonalIpcRouter: NSObject, WKScriptMessageHandler {
         let appId = strParam(params, "feishu_app_id")
         let appSecret = readKeychainSecret("feishu_app_secret")
 
-        var feishuOk = feishuWsSupervisor.isConnectedFor(appId: appId) || daemonSupervisor.isRunningFor(appId: appId)
+        var feishuOk = false
+        if daemonSupervisor.isRunningFor(appId: appId) {
+            let (readyNow, _) = daemonSupervisor.waitForDaemonConnected(
+                appId: appId,
+                expectedPid: daemonSupervisor.currentPid(),
+                timeoutSec: 2.0
+            )
+            feishuOk = readyNow
+        }
+        if !feishuOk && daemonSupervisor.resolveBundledPythonAndSrc(resourceDir: Bundle.main.resourceURL) == nil {
+            feishuOk = feishuWsSupervisor.isConnectedFor(appId: appId)
+        }
         var feishuStatusText = feishuOk ? "飞书网关长连接已在线" : (appId.isEmpty || appSecret.isEmpty ? "尚未配置飞书应用凭证" : "尚未建立飞书长连接")
         if !feishuOk && !appId.isEmpty && !appSecret.isEmpty {
-            let liveHs = feishuWsSupervisor.connectPreHandshake(appId: appId, appSecret: appSecret)
+            let liveHs = handleFeishuHandshake(["feishu_app_id": appId])
             feishuOk = (liveHs["ok"] as? Bool) ?? false
             feishuStatusText = feishuOk ? "飞书网关长连接已在线" : String(describing: liveHs["message"] ?? "飞书网关握手失败")
         }
@@ -664,11 +991,6 @@ final class XuanwuPersonalIpcRouter: NSObject, WKScriptMessageHandler {
             if let d = try? JSONSerialization.data(withJSONObject: marker, options: [.prettyPrinted, .sortedKeys]) {
                 try? d.write(to: doneUrl, options: .atomic)
             }
-            _ = daemonSupervisor.startIfConfigured(
-                resourceDir: Bundle.main.resourceURL,
-                appId: appId,
-                feishuWs: feishuWsSupervisor
-            )
         }
         return [
             "ok": allOk,
@@ -700,6 +1022,8 @@ final class XuanwuPersonalIpcRouter: NSObject, WKScriptMessageHandler {
             "/api/personal/onboarding-save": { self.handleSaveOnboarding($0) },
             "/api/personal/feishu-handshake": { self.handleFeishuHandshake($0) },
             "/api/personal/selfcheck": { self.handleSelfCheck($0) },
+            "/api/personal/onboarding-state": { _ in self.handleOnboardingState() },
+            "/api/personal/reset-cache": { self.handleResetCache($0) },
             "/api/bridge/v1/system/update/status": { _ in self.runPersonalUpdaterCli(action: "status", payload: [:]) }
         ]
         if let handler = personalRoutes[route] {
@@ -708,13 +1032,16 @@ final class XuanwuPersonalIpcRouter: NSObject, WKScriptMessageHandler {
         if let ro = syncHttpJson(port: readonlyPort(), method: "GET", pathAndQuery: route + buildQuery(params), bodyObj: nil) {
             return ro
         }
+        if let indexed = queryPersonalReadonlyIndexer(route: route) {
+            return indexed
+        }
         return [
             "ok": true,
             "source": "PERSONAL_SOLO_NATIVE_FALLBACK",
             "edition": "personal_solo",
             "route": route,
             "data_dir": resolvePersonalDataDir().path,
-            "version": "1.0.0-personal-solo"
+            "version": PERSONAL_VERSION_STR
         ]
     }
 
@@ -751,6 +1078,10 @@ final class XuanwuPersonalIpcRouter: NSObject, WKScriptMessageHandler {
         guard let (pyBin, pyPath) = daemonSupervisor.resolveBundledPythonAndSrc(resourceDir: Bundle.main.resourceURL) else {
             return ["ok": false, "reason": "UPDATER_RUNTIME_UNAVAILABLE", "message": "未找到内置便携运行时，无法执行热更操作"]
         }
+        let bodyPayload = (payload["payload"] as? [String: Any]) ?? payload
+        if action == "apply-fast" || action == "rollback" {
+            daemonSupervisor.stop()
+        }
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: pyBin)
         proc.arguments = ["-B", "-m", "xcsoa_runtime.supervision.release_updater", "--personal-cli", action]
@@ -766,7 +1097,7 @@ final class XuanwuPersonalIpcRouter: NSObject, WKScriptMessageHandler {
         do { try proc.run() } catch {
             return ["ok": false, "reason": "UPDATER_LAUNCH_FAILED", "message": "启动更新状态机失败"]
         }
-        let bodyData = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
+        let bodyData = (try? JSONSerialization.data(withJSONObject: bodyPayload)) ?? Data("{}".utf8)
         inPipe.fileHandleForWriting.write(bodyData)
         try? inPipe.fileHandleForWriting.close()
         proc.waitUntilExit()
@@ -799,14 +1130,19 @@ final class XuanwuPersonalIpcRouter: NSObject, WKScriptMessageHandler {
         let envSc = env["XUANWU_MEMORY_WRITER_SCRIPT"] ?? ""
         let bundleSc = resDir?.appendingPathComponent("scripts/save_memory_md_user_edit.py").path ?? ""
         let scriptPath = fm.isReadableFile(atPath: envSc) ? envSc : (fm.isReadableFile(atPath: bundleSc) ? bundleSc : "")
-        guard !scriptPath.isEmpty, let inputData = try? JSONSerialization.data(withJSONObject: args) else {
+        let unpackedArgs = (args["payload"] as? [String: Any]) ?? args
+        guard !scriptPath.isEmpty, let inputData = try? JSONSerialization.data(withJSONObject: unpackedArgs) else {
             return ["ok": false, "reason": "MEMORY_WRITER_UNAVAILABLE"]
         }
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: exe)
         proc.arguments = ["-B", scriptPath]
         var childEnv = env
+        if let (_, pyPath) = daemonSupervisor.resolveBundledPythonAndSrc(resourceDir: resDir) {
+            childEnv["PYTHONPATH"] = pyPath
+        }
         childEnv["XUANWU_DATA_DIR"] = resolvePersonalDataDir().path
+        childEnv["XUANWU_EDITION"] = "personal_solo"
         proc.environment = childEnv
         let inPipe = Pipe()
         let outPipe = Pipe()
@@ -902,6 +1238,8 @@ final class XuanwuPersonalIpcRouter: NSObject, WKScriptMessageHandler {
 final class LocalBundleAssetServer {
     private let rootUrl: URL
     private let rootPath: String
+    private let resUrl: URL
+    private let resPath: String
     private let overlayLock = NSLock()
     private var overlayUrl: URL?
     private var overlayPath: String?
@@ -911,9 +1249,12 @@ final class LocalBundleAssetServer {
     private let acceptQueue = DispatchQueue(label: "ai.xuanwu.personal.assets.accept")
     private let connQueue = DispatchQueue(label: "ai.xuanwu.personal.assets.conn", attributes: .concurrent)
 
-    init(rootUrl: URL, overlayUrl: URL? = nil) {
+    init(rootUrl: URL, overlayUrl: URL? = nil, resourcesUrl: URL? = nil) {
         self.rootUrl = rootUrl.resolvingSymlinksInPath().standardizedFileURL
         self.rootPath = self.rootUrl.path
+        let fallbackRes = (resourcesUrl ?? rootUrl.deletingLastPathComponent()).resolvingSymlinksInPath().standardizedFileURL
+        self.resUrl = fallbackRes
+        self.resPath = fallbackRes.path
         setOverlayRoot(overlayUrl)
     }
 
@@ -1064,7 +1405,10 @@ final class LocalBundleAssetServer {
         if let u = ovUrl, let p = ovPath, let hit = resolveInBase(u, p, rel: rel) {
             return hit
         }
-        return resolveInBase(rootUrl, rootPath, rel: rel)
+        if let hit = resolveInBase(rootUrl, rootPath, rel: rel) {
+            return hit
+        }
+        return resolveInBase(resUrl, resPath, rel: rel)
     }
 
     private func handleClient(_ fd: Int32) {
@@ -1113,7 +1457,7 @@ final class LocalBundleAssetServer {
         let length = (total == 0) ? 0 : (span.1 - span.0 + 1)
         let statusLine = isPartial ? "206 Partial Content" : "200 OK"
         let rangeLine = isPartial ? "Content-Range: bytes \(span.0)-\(span.1)/\(total)\r\n" : ""
-        let hdr = "HTTP/1.1 \(statusLine)\r\nContent-Type: \(mime)\r\nContent-Length: \(length)\r\nAccept-Ranges: bytes\r\n\(rangeLine)Access-Control-Allow-Origin: *\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"
+        let hdr = "HTTP/1.1 \(statusLine)\r\nContent-Type: \(mime)\r\nContent-Length: \(length)\r\nAccept-Ranges: bytes\r\n\(rangeLine)Content-Security-Policy: \(LOCAL_ASSET_CSP)\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"
         guard writeAll(fd, Data(hdr.utf8)), method == "GET", length > 0 else { return }
         if (try? fh.seek(toOffset: UInt64(span.0))) == nil { return }
         var remaining = length
@@ -1228,6 +1572,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let bootHealed = reconcileVersionUpgradeAndClean()
         let embSup = PersonalEmbeddingSupervisor()
         let wsSup = PersonalFeishuWsSupervisor()
         let daemonSup = PersonalDaemonSupervisor()
@@ -1249,6 +1594,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             feishuWsSupervisor: wsSup,
             daemonSupervisor: daemonSup
         )
+        ipcRouter.bootOnboardingHealed = bootHealed
         router = ipcRouter
         contentController.add(ipcRouter, name: "xuanwuIpc")
 
@@ -1266,7 +1612,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         )
         win.isReleasedWhenClosed = false
         win.delegate = self
-        win.title = "玄武 AI 个人版 (v1.0.0 · Apache-2.0)"
+        win.title = "玄武 AI 个人版 (v1.0.1 · Apache-2.0)"
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         win.titlebarSeparatorStyle = .none
@@ -1286,7 +1632,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             let wwwDir = resDir.appendingPathComponent("www")
             wwwDirUrl = wwwDir
             let overlay = resolveActiveOverlayPaths()
-            let srv = LocalBundleAssetServer(rootUrl: wwwDir, overlayUrl: overlay.wwwDir)
+            let srv = LocalBundleAssetServer(rootUrl: wwwDir, overlayUrl: overlay.wwwDir, resourcesUrl: resDir)
             if srv.start(preferredPort: DEFAULT_PERSONAL_ASSET_PORT),
                let url = URL(string: "http://127.0.0.1:\(srv.port)/index.html") {
                 assetServer = srv

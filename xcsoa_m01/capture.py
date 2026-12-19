@@ -1,8 +1,8 @@
 """M1 capture for explicitly bound SYNTHETIC runs only; no live execution path."""
 import copy
 import errno
-import fcntl
 import hashlib
+from xcsoa_runtime.platform.file_lock_compat import acquire_file_lock
 import json
 import os
 import re
@@ -256,7 +256,7 @@ def capture(binding,operation_id,attempt_id,writer,*,previous_attempt=None,injec
         try:
             regular(os.fstat(lock))
             if identity(os.fstat(lock))!=identity(parent.stat(lockname)):raise BackupError("LOCK_IDENTITY_CHANGED")
-            try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            try:acquire_file_lock(lock, non_blocking=True)
             except BlockingIOError:raise BackupError("OPERATION_BUSY")
             if parent.stat(operation_id) is None:parent.mkdir_new(operation_id).close()
             with Directory(op) as od:

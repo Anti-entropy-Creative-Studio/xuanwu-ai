@@ -39,12 +39,30 @@ class _AliasLoader(importlib.abc.InspectLoader):
         return False
 
 
+class _NamespaceAliasLoader(importlib.abc.Loader):
+    def create_module(self, spec):
+        return None
+
+    def exec_module(self, module):
+        module.__path__ = []
+
+
+_ALIAS_NAMESPACE_PREFIXES = frozenset(
+    ".".join(parts[:i])
+    for key in MODULE_ALIASES
+    for parts in (key.split("."),)
+    for i in range(1, len(parts))
+)
+
+
 class _LegacyAliasFinder(importlib.abc.MetaPathFinder):
     _xcsoa_legacy_alias_finder = True
 
     def find_spec(self, fullname, path=None, target=None):
         canonical = MODULE_ALIASES.get(fullname)
         if canonical is None:
+            if fullname in _ALIAS_NAMESPACE_PREFIXES:
+                return importlib.util.spec_from_loader(fullname, _NamespaceAliasLoader(), is_package=True)
             return None
         target_spec = importlib.util.find_spec(canonical)
         if target_spec is None:

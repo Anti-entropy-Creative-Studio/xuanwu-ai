@@ -9,8 +9,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-import fcntl
 import hashlib
+from xcsoa_runtime.platform.file_lock_compat import acquire_file_lock, release_file_lock
 import json
 import math
 import os
@@ -784,7 +784,7 @@ class ChatShardStore:
             fstat=os.fstat(dir_fd)
             if self._root_identity!=(fstat.st_dev,fstat.st_ino):
                 raise ValueError('ROOT_CHANGED')
-            fcntl.flock(dir_fd,fcntl.LOCK_EX)
+            acquire_file_lock(dir_fd)
             self._no_symlinks(index)
             index_exists=index.exists()
             if index_exists:
@@ -824,7 +824,7 @@ class ChatShardStore:
             return topology
         finally:
             try:
-                fcntl.flock(dir_fd,fcntl.LOCK_UN)
+                release_file_lock(dir_fd)
             finally:
                 os.close(dir_fd)
 

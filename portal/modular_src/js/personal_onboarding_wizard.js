@@ -14,6 +14,7 @@ const FEISHU_PERMISSIONS_JSON = JSON.stringify(
         'im:message',
         'im:message.p2p_msg:readonly',
         'im:message:send_as_bot',
+        'im:message:update',
         'im:resource'
       ],
       user: []
@@ -74,161 +75,8 @@ function humanizeFeishuStatus(item, fallbackReady) {
 }
 
 function injectWizardStyles() {
-  if (document.getElementById('xw-personal-onboard-css')) return;
-  const st = document.createElement('style');
-  st.id = 'xw-personal-onboard-css';
-  st.textContent = `
-    .xw-ob-backdrop {
-      position: fixed; inset: 0; z-index: 9200;
-      display: flex; align-items: center; justify-content: center;
-      background: rgba(34, 30, 24, 0.36);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
-      font-family: "LXGW WenKai Subset", "PingFang SC", sans-serif;
-    }
-    .xw-ob-backdrop.is-hidden { display: none; }
-    .xw-ob-card {
-      width: min(880px, 92vw); max-height: 90vh; overflow-y: auto;
-      background: #FBF8F1; color: #2B2620;
-      border: 1px solid rgba(168, 154, 132, 0.45);
-      border-radius: 22px; padding: 22px 26px 20px;
-      box-shadow: 0 26px 70px rgba(32, 26, 18, 0.22);
-    }
-    body.theme-night .xw-ob-card {
-      background: #141923; color: #EAE4D8; border-color: rgba(190, 212, 240, 0.22);
-    }
-    .xw-ob-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
-    .xw-ob-eyebrow { font-size: 12px; opacity: 0.72; letter-spacing: 0.06em; }
-    .xw-ob-title { font-size: 22px; font-weight: 600; margin-top: 2px; }
-    .xw-ob-close {
-      border: 1px solid rgba(150, 138, 118, 0.36); background: transparent; color: inherit;
-      border-radius: 999px; padding: 5px 13px; cursor: pointer; font-size: 12.5px;
-    }
-    .xw-ob-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
-    .xw-ob-step-tab {
-      border: 1px solid rgba(164, 148, 124, 0.34); border-radius: 12px; padding: 9px 12px;
-      background: rgba(255, 255, 255, 0.52); color: inherit; text-align: left; cursor: pointer; font-size: 13px;
-    }
-    body.theme-night .xw-ob-step-tab { background: rgba(255, 255, 255, 0.05); }
-    .xw-ob-step-tab.is-active {
-      background: #EFE7D6; border-color: #A68452; font-weight: 600;
-    }
-    body.theme-night .xw-ob-step-tab.is-active { background: rgba(146, 184, 226, 0.18); border-color: #8FB8E6; }
-    .xw-ob-panel { display: flex; flex-direction: column; gap: 11px; }
-    .xw-ob-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-    .xw-ob-field { display: flex; flex-direction: column; gap: 5px; font-size: 13px; }
-    .xw-ob-hint { font-size: 11.5px; opacity: 0.72; }
-    .xw-ob-input, .xw-ob-select {
-      border: 1px solid rgba(156, 142, 120, 0.45); border-radius: 10px; padding: 8px 11px;
-      background: rgba(255, 255, 255, 0.85); color: #24201C; font-size: 13px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    }
-    body.theme-night .xw-ob-input, body.theme-night .xw-ob-select {
-      background: rgba(10, 14, 22, 0.72); color: #F0EAE0; border-color: rgba(190, 212, 240, 0.28);
-    }
-    .xw-ob-status-box {
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      padding: 10px 14px; border-radius: 12px;
-      background: rgba(238, 232, 218, 0.65); border: 1px solid rgba(164, 148, 124, 0.32);
-      font-size: 13px;
-    }
-    body.theme-night .xw-ob-status-box { background: rgba(255, 255, 255, 0.06); }
-    .xw-ob-lamp { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; }
-    .xw-ob-dot { width: 9px; height: 9px; border-radius: 50%; background: #B89352; display: inline-block; flex-shrink: 0; }
-    .xw-ob-dot.is-ok { background: #3E8B5B; box-shadow: 0 0 8px rgba(62, 139, 91, 0.45); }
-    .xw-ob-dot.is-err { background: #B84A39; box-shadow: 0 0 8px rgba(184, 74, 57, 0.35); }
-    .xw-ob-video-wrap {
-      border-radius: 14px; overflow: hidden; border: 1px solid rgba(164, 148, 124, 0.36);
-      background: #F9F5ED; position: relative;
-    }
-    .xw-ob-video-bar {
-      display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      padding: 7px 12px; font-size: 12px;
-      background: rgba(238, 232, 218, 0.78);
-      border-bottom: 1px solid rgba(164, 148, 124, 0.26);
-    }
-    body.theme-night .xw-ob-video-bar { background: rgba(24, 30, 42, 0.88); }
-    .xw-ob-video {
-      width: 100%; max-height: 268px; aspect-ratio: 16 / 10; display: block;
-      object-fit: contain; background: #F9F5ED; image-rendering: auto;
-    }
-    .xw-ob-lightbox {
-      position: fixed; inset: 0; z-index: 9800;
-      display: flex; align-items: center; justify-content: center;
-      background: rgba(18, 16, 13, 0.84);
-      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
-    }
-    .xw-ob-lightbox.is-hidden { display: none; }
-    .xw-ob-lightbox-inner {
-      width: min(1340px, 95vw); max-height: 92vh;
-      background: #FBF8F1; color: #2B2620; border-radius: 18px;
-      border: 1px solid rgba(186, 170, 146, 0.48);
-      box-shadow: 0 32px 90px rgba(0, 0, 0, 0.5);
-      overflow: hidden; display: flex; flex-direction: column;
-    }
-    body.theme-night .xw-ob-lightbox-inner { background: #141923; color: #EAE4D8; }
-    .xw-ob-lightbox-head {
-      display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      padding: 10px 16px; border-bottom: 1px solid rgba(164, 148, 124, 0.28); font-size: 13px;
-    }
-    .xw-ob-lightbox-video {
-      width: 100%; max-height: 82vh; aspect-ratio: 16 / 10;
-      display: block; object-fit: contain; background: #F9F5ED;
-    }
-    .xw-ob-btn-primary {
-      border: none; border-radius: 999px; padding: 8px 18px; cursor: pointer;
-      background: #3B332A; color: #FAF7F0; font-size: 13px; font-weight: 500;
-    }
-    body.theme-night .xw-ob-btn-primary { background: #9BC0E8; color: #0F141D; }
-    .xw-ob-btn-soft {
-      border: 1px solid rgba(154, 140, 118, 0.48); border-radius: 999px; padding: 7px 14px;
-      cursor: pointer; background: rgba(255, 255, 255, 0.72); color: inherit; font-size: 12.5px;
-    }
-    body.theme-night .xw-ob-btn-soft { background: rgba(255, 255, 255, 0.08); }
-    .xw-ob-notice {
-      padding: 9px 12px; border-radius: 10px; font-size: 12.2px; line-height: 1.55;
-      background: rgba(196, 152, 86, 0.14); border: 1px solid rgba(182, 138, 72, 0.34);
-    }
-    .xw-ob-checklist { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-    .xw-ob-check-item {
-      padding: 11px 13px; border-radius: 12px;
-      border: 1px solid rgba(164, 148, 124, 0.32); background: rgba(255, 255, 255, 0.56);
-      font-size: 12.8px; line-height: 1.5;
-    }
-    body.theme-night .xw-ob-check-item { background: rgba(255, 255, 255, 0.05); }
-    .xw-ob-foot {
-      display: flex; justify-content: space-between; align-items: center; margin-top: 14px;
-      padding-top: 12px; border-top: 1px solid rgba(164, 148, 124, 0.28);
-    }
-    .xw-ob-reopen-pill {
-      pointer-events: auto; border: 1px solid rgba(255, 255, 255, 0.82);
-      border-radius: 999px; padding: 0 13px; height: 32px; cursor: pointer;
-      background: linear-gradient(180deg, rgba(255,255,255,0.68) 0%, rgba(248,246,241,0.44) 100%);
-      color: #2B2620; font-size: 12.5px; font-family: "LXGW WenKai Subset", "PingFang SC", sans-serif;
-      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
-      display: inline-flex; align-items: center; gap: 6px;
-    }
-    body.theme-night .xw-ob-reopen-pill {
-      background: rgba(24, 30, 42, 0.62); color: #EAE4D8; border-color: rgba(220, 232, 248, 0.24);
-    }
-    .xw-ob-reopen-pill.is-update-ready {
-      background: #3B332A; color: #FAF7F0; border-color: #A68452; font-weight: 600;
-      box-shadow: 0 6px 18px rgba(59, 51, 42, 0.22);
-    }
-    body.theme-night .xw-ob-reopen-pill.is-update-ready {
-      background: #9BC0E8; color: #0F141D; border-color: #C7DFF6;
-    }
-    .xw-upd-pill-dot {
-      width: 7px; height: 7px; border-radius: 50%; background: #3E8B5B; display: inline-block;
-    }
-    .xw-upd-notes {
-      padding: 10px 12px; border-radius: 10px; font-size: 12.2px; line-height: 1.55;
-      background: rgba(255, 255, 255, 0.62); border: 1px solid rgba(164, 148, 124, 0.3);
-      max-height: 130px; overflow-y: auto; white-space: pre-wrap;
-    }
-    body.theme-night .xw-upd-notes { background: rgba(255, 255, 255, 0.05); }
-  `;
-  document.head.appendChild(st);
+  // Styles are statically precompiled into `<style id="xw-personal-onboard-css">` in <head>.
+  return Boolean(document.getElementById('xw-personal-onboard-css'));
 }
 
 async function copyTextSafe(text) {
@@ -254,6 +102,7 @@ export function initPersonalOnboardingWizard() {
 
   const state = {
     open: false,
+    openEpoch: 0,
     step: 1,
     completed: false,
     preset: 'qwen_dashscope',
@@ -264,6 +113,7 @@ export function initPersonalOnboardingWizard() {
     feishuAppId: '',
     feishuAppSecret: '',
     copiedPerms: false,
+    resetStatus: '',
     embedding: { ok: false, dim: 0, endpoint: 'http://127.0.0.1:11234/v1/embeddings', detail: '等待检测本地 768 维向量服务...' },
     handshake: { attempted: false, ready: false, detail: '尚未启动本地飞书长连接握手' },
     selfcheck: {
@@ -281,11 +131,13 @@ export function initPersonalOnboardingWizard() {
   const backdrop = document.createElement('div');
   backdrop.id = 'xwPersonalOnboardingBackdrop';
   backdrop.className = 'xw-ob-backdrop is-hidden';
+  backdrop.hidden = true;
   document.body.appendChild(backdrop);
 
   const lightbox = document.createElement('div');
   lightbox.id = 'xwPersonalVideoLightbox';
   lightbox.className = 'xw-ob-lightbox is-hidden';
+  lightbox.hidden = true;
   lightbox.innerHTML = `
     <div class="xw-ob-lightbox-inner" role="dialog" aria-modal="true" aria-label="飞书接入引导超清全屏播放器">
       <div class="xw-ob-lightbox-head">
@@ -310,6 +162,7 @@ export function initPersonalOnboardingWizard() {
     }
     if (lbVid) lbVid.pause();
     lightbox.classList.add('is-hidden');
+    lightbox.hidden = true;
   }
 
   function openLightbox() {
@@ -317,6 +170,7 @@ export function initPersonalOnboardingWizard() {
     const lbVid = lightbox.querySelector('#xwOnboardingLightboxVideo');
     const resumeTime = inlineVid ? inlineVid.currentTime || 0 : 0;
     if (inlineVid) inlineVid.pause();
+    lightbox.hidden = false;
     lightbox.classList.remove('is-hidden');
     if (lbVid) {
       try { lbVid.currentTime = resumeTime; } catch (_) {}
@@ -350,7 +204,7 @@ export function initPersonalOnboardingWizard() {
   });
 
   function mountReopenButton() {
-    const host = document.querySelector('.top-chrome-bar') || document.querySelector('.sp-top-left') || document.body;
+    const host = document.querySelector('.top-left-guide-bar') || document.querySelector('.top-chrome-bar') || document.body;
     if (!document.getElementById('xwOnboardingReopenBtn')) {
       const btn = document.createElement('button');
       btn.id = 'xwOnboardingReopenBtn';
@@ -359,12 +213,6 @@ export function initPersonalOnboardingWizard() {
       btn.textContent = '配置向导';
       btn.title = '打开玄武 AI 个人版三步开箱配置向导';
       btn.addEventListener('click', () => open(1));
-      if (host === document.body) {
-        btn.style.position = 'fixed';
-        btn.style.top = '15px';
-        btn.style.left = '296px';
-        btn.style.zIndex = '60';
-      }
       host.appendChild(btn);
     }
     if (!document.getElementById('xwUpdaterTopbarBtn')) {
@@ -375,13 +223,17 @@ export function initPersonalOnboardingWizard() {
       ubtn.textContent = '检查更新';
       ubtn.title = '检查 GitHub 热覆盖更新与一键回滚';
       ubtn.addEventListener('click', () => updaterApi.open());
-      if (host === document.body) {
-        ubtn.style.position = 'fixed';
-        ubtn.style.top = '15px';
-        ubtn.style.left = '386px';
-        ubtn.style.zIndex = '60';
-      }
       host.appendChild(ubtn);
+    }
+    const ladderOnboardBtn = document.getElementById('ladderOpenOnboardingBtn');
+    if (ladderOnboardBtn && !ladderOnboardBtn.dataset.xwBound) {
+      ladderOnboardBtn.dataset.xwBound = '1';
+      ladderOnboardBtn.addEventListener('click', () => open(1));
+    }
+    const ladderUpdateBtn = document.getElementById('ladderUpdateStatusBtn');
+    if (ladderUpdateBtn && !ladderUpdateBtn.dataset.xwUpdaterBound) {
+      ladderUpdateBtn.dataset.xwUpdaterBound = '1';
+      ladderUpdateBtn.addEventListener('click', () => updaterApi.open());
     }
   }
 
@@ -390,7 +242,7 @@ export function initPersonalOnboardingWizard() {
     busy: false,
     channel: 'stable',
     githubRepo: 'Anti-entropy-Creative-Studio/xuanwu-ai',
-    currentVersion: '1.0.0-personal-solo',
+    currentVersion: '1.0.1-personal-solo',
     latestVersion: '',
     activeTag: 'builtin',
     previousTag: '',
@@ -404,8 +256,9 @@ export function initPersonalOnboardingWizard() {
   };
 
   const updaterBackdrop = document.createElement('div');
-  updaterBackdrop.id = 'xwUpdaterModalBackdrop';
+  updaterBackdrop.id = 'xwPersonalUpdaterBackdrop';
   updaterBackdrop.className = 'xw-ob-backdrop is-hidden';
+  updaterBackdrop.hidden = true;
   document.body.appendChild(updaterBackdrop);
 
   function syncUpdaterTopbarPill() {
@@ -491,6 +344,7 @@ export function initPersonalOnboardingWizard() {
   const updaterApi = {
     open() {
       updaterState.open = true;
+      updaterBackdrop.hidden = false;
       updaterBackdrop.classList.remove('is-hidden');
       renderUpdaterModal();
       void updaterApi.check(true);
@@ -498,6 +352,7 @@ export function initPersonalOnboardingWizard() {
     close() {
       updaterState.open = false;
       updaterBackdrop.classList.add('is-hidden');
+      updaterBackdrop.hidden = true;
     },
     async check(silent = false) {
       if (!silent) {
@@ -573,7 +428,17 @@ export function initPersonalOnboardingWizard() {
   };
   window.XuanwuPersonalUpdater = updaterApi;
 
+  function patchEmbeddingStatusDom() {
+    const box = backdrop.querySelector('#xwObEmbeddingStatusBox');
+    if (!box) return;
+    const dot = box.querySelector('#xwObEmbDot');
+    const detail = box.querySelector('#xwObEmbDetail');
+    if (dot) dot.className = `xw-ob-dot ${state.embedding.ok ? 'is-ok' : ''}`;
+    if (detail) detail.textContent = state.embedding.detail;
+  }
+
   async function probeEmbedding() {
+    const epoch = state.openEpoch;
     const res = await XuanwuHostTransport.request('personalEmbeddingHealth', { port: 11234 });
     const d = (res && res.data) || res || {};
     state.embedding = {
@@ -584,7 +449,7 @@ export function initPersonalOnboardingWizard() {
         ? `768 维本地向量服务已就绪 (${d.endpoint || '127.0.0.1:11234'})`
         : `未检测到 127.0.0.1:11234 向量响应 (${d.error || '待拉起内置 llama-server'})`
     };
-    if (state.open) render();
+    if (state.open && epoch === state.openEpoch) patchEmbeddingStatusDom();
     return state.embedding;
   }
 
@@ -707,9 +572,9 @@ export function initPersonalOnboardingWizard() {
           <span>API Key（仅写入系统钥匙串 ${KEYCHAIN_SERVICE}，单把密钥同时驱动 FAST / DEEP 双档）</span>
           <input id="xwObApiKey" type="password" class="xw-ob-input" value="${esc(state.modelApiKey)}" placeholder="通义千问 / 云端 API 必填；本地 oMLX / Ollama 免密可留空" />
         </label>
-        <div class="xw-ob-status-box">
+        <div id="xwObEmbeddingStatusBox" class="xw-ob-status-box">
           <div class="xw-ob-lamp">
-            <span class="xw-ob-dot ${state.embedding.ok ? 'is-ok' : ''}"></span>
+            <span id="xwObEmbDot" class="xw-ob-dot ${state.embedding.ok ? 'is-ok' : ''}"></span>
             <span>内置 768 维向量引擎 (embeddinggemma-300m-qat @ :11234)</span>
           </div>
           <div style="display:flex;align-items:center;gap:10px;">
@@ -736,8 +601,9 @@ export function initPersonalOnboardingWizard() {
         </div>
         <div class="xw-ob-status-box">
           <div>
-            <strong>飞书开放平台最小权限集（仅个人私聊 4 项）</strong>
-            <div style="font-size:11.8px;opacity:0.78;margin-top:2px;">im:message · im:message.p2p_msg:readonly · im:message:send_as_bot · im:resource</div>
+            <strong>飞书开放平台最小权限集（仅个人私聊与实时卡片刷新 5 项）</strong>
+            <div style="font-size:11.8px;opacity:0.78;margin-top:2px;">im:message · im:message.p2p_msg:readonly · im:message:send_as_bot · im:message:update · im:resource</div>
+            <div style="font-size:11.5px;opacity:0.74;margin-top:2px;">长连接事件与回调请同时勾选：im.message.receive_v1（接收消息）与 card.action.trigger（卡片交互回调）</div>
           </div>
           <button id="xwObCopyPermsBtn" type="button" class="xw-ob-btn-primary">
             ${state.copiedPerms ? '已复制飞书最小权限 JSON' : '一键复制飞书最小权限 JSON'}
@@ -866,8 +732,12 @@ export function initPersonalOnboardingWizard() {
         </div>
         ${bodyHtml}
         <div class="xw-ob-foot">
-          <div style="font-size:12px;opacity:0.74;">所有密钥仅写入系统钥匙串，本地仅留脱敏端点 · 端口 :48776 / :11234 物理隔离</div>
-          <div style="display:flex;gap:8px;">
+          <div style="display:flex;flex-direction:column;gap:4px;min-width:0;">
+            <div style="font-size:12px;opacity:0.74;">所有密钥仅写入系统钥匙串，本地仅留脱敏端点 · 端口 :48776 / :11234 物理隔离</div>
+            ${state.resetStatus ? `<div id="xwObResetStatusMsg" style="font-size:11.5px;color:#0f5132;">${esc(state.resetStatus)}</div>` : ''}
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <button id="xwObResetCacheBtn" type="button" class="xw-ob-btn-soft" title="停守护、清旧锁与旧覆盖层，100% 保留本地账本与 MEMORY.md">清理旧缓存并重置连接环境（保留本地账本与记忆）</button>
             ${state.step > 1 ? '<button id="xwObPrevBtn" type="button" class="xw-ob-btn-soft">上一步</button>' : ''}
             ${nextActionHtml}
           </div>
@@ -879,6 +749,8 @@ export function initPersonalOnboardingWizard() {
     });
     const closeBtn = backdrop.querySelector('#xwObCloseBtn');
     if (closeBtn) closeBtn.addEventListener('click', close);
+    const resetBtn = backdrop.querySelector('#xwObResetCacheBtn');
+    if (resetBtn) resetBtn.addEventListener('click', () => { void resetCacheAndConnection(); });
     const prevBtn = backdrop.querySelector('#xwObPrevBtn');
     if (prevBtn) prevBtn.addEventListener('click', () => setStep(state.step - 1));
     const nextBtn = backdrop.querySelector('#xwObNextBtn');
@@ -888,9 +760,63 @@ export function initPersonalOnboardingWizard() {
     bindStepHandlers();
   }
 
+  async function resetCacheAndConnection() {
+    state.resetStatus = '正在清理运行缓存、旧热更层与陈旧锁（本地账本与 MEMORY.md 保持不动）...';
+    render();
+    try {
+      const res = await XuanwuHostTransport.request('personalResetCache', { mode: 'reset-keep-ledger' });
+      try { localStorage.removeItem('xuanwu_personal_onboarding_done_v1'); } catch (_) {}
+      state.completed = false;
+      state.handshake = { attempted: false, ready: false, detail: '连接环境已重置，请重新粘贴密钥并测试握手' };
+      const ok = Boolean(res && res.ok && res.data && res.data.ok !== false);
+      state.resetStatus = ok
+        ? '已清理旧缓存、旧热更层与陈旧锁，对话账本与 MEMORY.md 100% 完好。请重新粘贴密钥验证握手。'
+        : '本机清理接口未返回就绪（可能处于离线只读预览态），已清理前端完成标记。';
+    } catch (err) {
+      state.resetStatus = `清理过程返回提示：${String(err && err.message || err)}`;
+    }
+    state.step = 1;
+    render();
+  }
+
+  async function syncHostOnboardingState() {
+    let localDone = false;
+    try { localDone = localStorage.getItem('xuanwu_personal_onboarding_done_v1') === '1'; } catch (_) {}
+    try {
+      const res = await XuanwuHostTransport.request('personalOnboardingState', {});
+      const data = res && res.ok && res.data ? res.data : null;
+      if (data && typeof data === 'object') {
+        const cfg = data.config && typeof data.config === 'object' ? data.config : {};
+        if (cfg.feishu_app_id) state.feishuAppId = String(cfg.feishu_app_id);
+        if (cfg.model_route_id && MODEL_PRESETS[cfg.model_route_id]) state.preset = String(cfg.model_route_id);
+        if (cfg.model_base_url) state.modelBaseUrl = String(cfg.model_base_url);
+        if (cfg.fast_model_name) state.fastModelName = String(cfg.fast_model_name);
+        if (cfg.deep_model_name) state.deepModelName = String(cfg.deep_model_name);
+        if (data.onboarding_healed) {
+          state.resetStatus = '升级自愈已自动清理 v1.0.0 旧缓存与失效标记，原 App ID 与本地账本已完整保留，请重新填入密钥完成真握手。';
+        }
+        if (data.completed === false) {
+          try { localStorage.removeItem('xuanwu_personal_onboarding_done_v1'); } catch (_) {}
+          open(1);
+          return;
+        }
+        if (data.completed === true) {
+          try { localStorage.setItem('xuanwu_personal_onboarding_done_v1', '1'); } catch (_) {}
+          state.completed = true;
+          return;
+        }
+      }
+    } catch (_) {}
+    if (!localDone) {
+      open(1);
+    }
+  }
+
   function open(step = 1) {
     state.step = [1, 2, 3].includes(Number(step)) ? Number(step) : 1;
+    state.openEpoch += 1;
     state.open = true;
+    backdrop.hidden = false;
     backdrop.classList.remove('is-hidden');
     render();
     void probeEmbedding();
@@ -898,22 +824,21 @@ export function initPersonalOnboardingWizard() {
 
   function close() {
     closeLightbox();
+    state.openEpoch += 1;
     state.open = false;
     backdrop.classList.add('is-hidden');
+    backdrop.hidden = true;
   }
 
   function setStep(step) {
     state.step = [1, 2, 3].includes(Number(step)) ? Number(step) : 1;
+    state.openEpoch += 1;
     if (state.open) render();
   }
 
   mountReopenButton();
   window.setTimeout(() => { void updaterApi.check(true); }, 1800);
-  let alreadyDone = false;
-  try { alreadyDone = localStorage.getItem('xuanwu_personal_onboarding_done_v1') === '1'; } catch (_) {}
-  if (!alreadyDone) {
-    window.setTimeout(() => open(1), 650);
-  }
+  window.setTimeout(() => { void syncHostOnboardingState(); }, 650);
 
   const api = {
     open,
@@ -924,6 +849,8 @@ export function initPersonalOnboardingWizard() {
     probeEmbedding,
     triggerHandshake,
     runSelfCheck,
+    resetCacheAndConnection,
+    syncHostOnboardingState,
     copyPermissionsJson: () => copyTextSafe(FEISHU_PERMISSIONS_JSON),
     getPermissionsJson: () => FEISHU_PERMISSIONS_JSON,
     getState: () => JSON.parse(JSON.stringify(state))

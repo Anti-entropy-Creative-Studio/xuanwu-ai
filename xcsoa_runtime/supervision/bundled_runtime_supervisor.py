@@ -44,8 +44,9 @@ def _build_llama_cmd(binary: Path, model_path: Path, cfg: EmbeddingEndpointConfi
 
 def _spawn_kwargs() -> dict[str, Any]:
     if _IS_WINDOWS:
-        flag = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-        return {"creationflags": flag}
+        flag = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+        no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        return {"creationflags": flag | no_win}
     return {"start_new_session": True}
 
 

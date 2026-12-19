@@ -208,7 +208,8 @@ class PilotIdentity:
 
 def read_pilot_identity(db_path: Path = ORG_DB) -> PilotIdentity:
     """Read the ACTIVE pilot binding and its roster; never mutates the registry."""
-    db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    from xcsoa_runtime.platform.platform_paths import sqlite_readonly_uri
+    db = sqlite3.connect(sqlite_readonly_uri(db_path, immutable=False), uri=True)
     db.row_factory = sqlite3.Row
     try:
         row = db.execute(
@@ -779,7 +780,8 @@ def read_back_commits(identity: PilotIdentity, message_ids: list) -> list:
     journal = plan.sqlite_root / "recovery.sqlite"
     if not journal.is_file():
         return []
-    db = sqlite3.connect(f"file:{journal}?mode=ro", uri=True)
+    from xcsoa_runtime.platform.platform_paths import sqlite_readonly_uri
+    db = sqlite3.connect(sqlite_readonly_uri(journal, immutable=False), uri=True)
     try:
         marks = ",".join("?" for _ in message_ids)
         rows = db.execute(
@@ -806,7 +808,8 @@ def _read_back_change(storage, operation_id, message_id) -> dict:
         return {}
 
     def read():
-        db = sqlite3.connect(f"file:{storage.journal}?mode=ro", uri=True)
+        from xcsoa_runtime.platform.platform_paths import sqlite_readonly_uri
+        db = sqlite3.connect(sqlite_readonly_uri(storage.journal, immutable=False), uri=True)
         try:
             return db.execute(
                 "SELECT sequence, event_json FROM changes "

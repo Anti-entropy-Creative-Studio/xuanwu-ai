@@ -8,7 +8,8 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass
 from types import MappingProxyType, SimpleNamespace
 import copy
-import json,os,fcntl,hashlib,stat
+import json,os,hashlib,stat
+from xcsoa_runtime.platform.file_lock_compat import acquire_file_lock, release_file_lock
 from pathlib import Path
 from xcsoa_runtime.auth import AccessDenied, AuthContext, Verdict
 from xcsoa_runtime.evidence.l1.l1_source_receipt import SourceReceiptMismatch
@@ -4060,7 +4061,7 @@ class RuntimeAssembly:
                 del self.sources._attached_runtime
         try:
             if self._writer is not None:
-                try:fcntl.flock(self._writer.fileno(),fcntl.LOCK_UN)
+                try:release_file_lock(self._writer.fileno())
                 finally:self._writer.close()
         finally:self._writer=None
         if error is not None:raise error
@@ -4158,7 +4159,7 @@ def make_runtime(root,*,authority,adapter,scope,initial_context,provider,directo
         if (root/name).is_symlink():raise ValueError('RUNTIME_SYMLINK_REJECTED')
     writer=(root/'.writer.lock').open('a+b')
     try:
-        fcntl.flock(writer.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+        acquire_file_lock(writer.fileno(), non_blocking=True)
         path=root/'runtime_scope.json'
         if reopen:
             if json.loads(path.read_text())!=descriptor:raise ValueError('RECOVERY_SCOPE_MISMATCH')
@@ -4209,7 +4210,7 @@ def make_runtime(root,*,authority,adapter,scope,initial_context,provider,directo
             if name in locals():
                 try:locals()[name].close()
                 except BaseException:pass
-        try:fcntl.flock(writer.fileno(),fcntl.LOCK_UN)
+        try:release_file_lock(writer.fileno())
         finally:writer.close()
         raise
 

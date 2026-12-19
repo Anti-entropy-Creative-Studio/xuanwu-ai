@@ -7,8 +7,8 @@ The monthly directory lock serializes export/replay, never an Owner operation.
 from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
-import fcntl
 import hashlib
+from xcsoa_runtime.platform.file_lock_compat import acquire_file_lock
 import json
 import os
 from pathlib import Path
@@ -46,7 +46,7 @@ def month_lock(root, month, *, write=False):
         path.mkdir(parents=True, mode=0o700, exist_ok=True)
     descriptor = os.open(path,os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
+        acquire_file_lock(descriptor, shared=(not write))
         yield path
     finally:
         os.close(descriptor)

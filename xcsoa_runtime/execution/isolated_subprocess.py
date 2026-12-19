@@ -126,7 +126,8 @@ def _posix_pg_kwargs(subprocess_mod) -> dict:
 
 def _nt_pg_kwargs(subprocess_mod) -> dict:
     flag = getattr(subprocess_mod, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
-    return {"creationflags": flag, "close_fds": True}
+    no_win = getattr(subprocess_mod, "CREATE_NO_WINDOW", 0x08000000)
+    return {"creationflags": flag | no_win, "close_fds": True}
 
 
 _PG_KWARGS_BUILDERS = {"nt": _nt_pg_kwargs}
@@ -153,6 +154,7 @@ def _kill_nt_tree(pid: int, proc: subprocess.Popen, job_handle) -> None:
             ["taskkill", "/F", "/T", "/PID", str(pid)],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
             timeout=3,
             check=False,
         )

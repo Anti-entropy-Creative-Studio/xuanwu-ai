@@ -153,6 +153,8 @@ report({'returncode': rc, 'reaped_cpu_seconds': usage.ru_utime + usage.ru_stime}
 
 def _worker(base, service_pid):
     """Trusted process in a private user, network and mount namespace."""
+    if sys.platform != 'linux':
+        raise OSError('Linux namespace sandbox worker unavailable on ' + sys.platform)
     # If the service exits outside the normal Stop path, terminate this mount
     # owner. bubblewrap's parent-death link then tears down its PID namespace.
     if ctypes.CDLL(None).prctl(1, signal.SIGKILL, 0, 0, 0) != 0:
@@ -216,11 +218,33 @@ def _preview(raw, limit):
             + raw[-(limit - half):].decode(errors='replace')), True
 
 
-def _kill_group(pid):
+def _kill_group_posix(pid):
     try:
         os.killpg(pid, signal.SIGKILL)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError, AttributeError, OSError):
         pass
+
+
+def _kill_group_windows(pid):
+    try:
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(pid)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+            timeout=3,
+            check=False,
+        )
+    except Exception:
+        pass
+
+
+_SANDBOX_KILLERS = {"nt": _kill_group_windows}
+
+
+def _kill_group(pid):
+    killer = _SANDBOX_KILLERS.get(os.name, _kill_group_posix)
+    killer(pid)
 
 
 def _collect(process, stop_requested, limits):

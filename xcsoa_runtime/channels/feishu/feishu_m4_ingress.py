@@ -18,16 +18,45 @@ import sqlite3
 import threading
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from integration.business_b.automatic_inbound_host import (
-    AutomaticIngestHold,
-    AutomaticRawConfig,
-    AutomaticRawInboundHost,
-)
-from m03_registration.governance_fence import GovernanceFenceError
-from scripts.studio_automatic_raw_host import (
-    assemble_installed_sdk_local_webhook_host,
-    assemble_local_webhook_host,
-)
+try:
+    from integration.business_b.automatic_inbound_host import (
+        AutomaticIngestHold,
+        AutomaticRawConfig,
+        AutomaticRawInboundHost,
+    )
+except ImportError:
+    class AutomaticIngestHold(RuntimeError):
+        pass
+
+    class AutomaticRawConfig:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            self.args = args
+            self.kwargs = dict(kwargs)
+
+    class AutomaticRawInboundHost:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            self.args = args
+            self.kwargs = dict(kwargs)
+
+try:
+    from m03_registration.governance_fence import GovernanceFenceError
+except ImportError:
+    class GovernanceFenceError(PermissionError):
+        pass
+
+try:
+    from scripts.studio_automatic_raw_host import (
+        assemble_installed_sdk_local_webhook_host,
+        assemble_local_webhook_host,
+    )
+except ImportError:
+    def assemble_installed_sdk_local_webhook_host(*args: Any, **kwargs: Any) -> Any:
+        _ = (args, kwargs)
+        raise RuntimeError("PERSONAL_SOLO_USES_WS_LONG_CONNECTION")
+
+    def assemble_local_webhook_host(*args: Any, **kwargs: Any) -> Any:
+        _ = (args, kwargs)
+        raise RuntimeError("PERSONAL_SOLO_USES_WS_LONG_CONNECTION")
 from xcsoa_runtime.evidence.l1.five_type_storage import (
     SYNTHETIC_PLATFORM_WITNESS, UNOBSERVED_PLATFORM_ACK,
     StorageHold, _platform_report,
