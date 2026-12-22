@@ -51,7 +51,8 @@ class Test04FeishuTlsTokenGateAndSignedCards(unittest.TestCase):
             stamp_outbound_card_actions(card, data_root=root, wid="w_pref_1", card_kind="PERSONAL_PREF", authorized_actors=("owner_1",))
             kr_path = root / "config" / "card_dual_keyring_v1.json"
             self.assertTrue(kr_path.is_file())
-            self.assertEqual(stat.S_IMODE(os.lstat(kr_path).st_mode), 0o600)
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(os.lstat(kr_path).st_mode), 0o600)
             missing_sig = verify_inbound_card_action_fail_closed({"card_kind": "PERSONAL_PREF"}, data_root=root, actor_id="owner_1")
             self.assertFalse(missing_sig.allowed)
             self.assertTrue(bool(missing_sig.code))
@@ -63,7 +64,9 @@ class Test04FeishuTlsTokenGateAndSignedCards(unittest.TestCase):
             )
             self.assertTrue(added.get("ok"))
             todo_path = root / "R3" / "Workspace" / "personal_todos.json"
-            self.assertEqual(stat.S_IMODE(os.lstat(todo_path).st_mode), 0o600)
+            self.assertTrue(todo_path.is_file())
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(os.lstat(todo_path).st_mode), 0o600)
             self.assertEqual(len(load_open_personal_reminders(root)), 1)
             store = PersonalSoloLedgerStore(root)
             rej = handle_personal_card_action(

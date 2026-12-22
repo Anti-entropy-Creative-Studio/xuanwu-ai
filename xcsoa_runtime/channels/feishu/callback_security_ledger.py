@@ -53,7 +53,7 @@ def _exclusive_file_lock(lock_path: Path) -> Iterator[None]:
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
     try:
-        os.fchmod(fd, 0o600)
+        getattr(os, "fchmod", lambda *_a: None)(fd, 0o600)
         _flock_op(fd)
         yield
     finally:
@@ -66,7 +66,7 @@ def _atomic_write_json_0600(target_path: Path, doc: Mapping[str, Any]) -> None:
     raw = (json.dumps(doc, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
     fd, tmp_name = tempfile.mkstemp(dir=str(target_path.parent), prefix=".xw_sec_tmp_")
     try:
-        os.fchmod(fd, 0o600)
+        getattr(os, "fchmod", lambda *_a: None)(fd, 0o600)
         os.write(fd, raw)
         os.fsync(fd)
         os.close(fd)
@@ -84,7 +84,7 @@ def _append_wal_frame_0600(wal_path: Path, payload: Mapping[str, Any]) -> None:
     frame = f"{chk}:{body.decode('utf-8')}\n".encode("utf-8")
     fd = os.open(str(wal_path), os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
     try:
-        os.fchmod(fd, 0o600)
+        getattr(os, "fchmod", lambda *_a: None)(fd, 0o600)
         os.write(fd, frame)
         os.fsync(fd)
     finally:

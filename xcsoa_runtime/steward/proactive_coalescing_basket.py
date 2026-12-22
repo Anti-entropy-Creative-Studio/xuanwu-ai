@@ -113,7 +113,7 @@ def _atomic_write_json_0600(path: Path, payload: Mapping[str, Any]) -> None:
     raw = (json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
     fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=".xw_basket_tmp_")
     try:
-        os.fchmod(fd, 0o600)
+        getattr(os, "fchmod", lambda *_a: None)(fd, 0o600)
         os.write(fd, raw)
         os.fsync(fd)
         os.close(fd)
@@ -175,7 +175,7 @@ class ProactiveCoalescingBasket:
         with self._rlock:
             lfd = os.open(str(self._lock_path), os.O_CREAT | os.O_RDWR, 0o600)
             try:
-                os.fchmod(lfd, 0o600)
+                getattr(os, "fchmod", lambda *_a: None)(lfd, 0o600)
                 _flock_op(lfd)
                 state = self._read_unlocked()
                 result, changed = mutator(state)

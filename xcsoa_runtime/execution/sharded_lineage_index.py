@@ -104,7 +104,7 @@ class ShardedLineageIndex:
         with self._shard_locks[sid]:
             lfd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
             try:
-                os.fchmod(lfd, 0o600)
+                getattr(os, "fchmod", lambda *_a: None)(lfd, 0o600)
                 _flock_op(lfd)
                 yield
             finally:
@@ -118,7 +118,7 @@ class ShardedLineageIndex:
         with self._locked_shard(sid):
             fd = os.open(data_path, os.O_CREAT | os.O_WRONLY, 0o600)
             try:
-                os.fchmod(fd, 0o600)
+                getattr(os, "fchmod", lambda *_a: None)(fd, 0o600)
                 offset = os.lseek(fd, 0, os.SEEK_END)
                 os.write(fd, line)
             finally:
@@ -126,7 +126,7 @@ class ShardedLineageIndex:
             entry = IDX_STRUCT.pack(offset, frame_hash64(line), len(line))
             ifd = os.open(idx_path, os.O_CREAT | os.O_WRONLY, 0o600)
             try:
-                os.fchmod(ifd, 0o600)
+                getattr(os, "fchmod", lambda *_a: None)(ifd, 0o600)
                 slot = os.lseek(ifd, 0, os.SEEK_END) // IDX_ENTRY_BYTES
                 os.write(ifd, entry)
             finally:

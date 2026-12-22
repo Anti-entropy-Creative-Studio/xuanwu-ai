@@ -110,7 +110,7 @@ class MarkdownStore:
         fd, temp_name = tempfile.mkstemp(prefix=".f0-", suffix=".tmp", dir=self.md_dir)
         temp = Path(temp_name)
         try:
-            os.fchmod(fd, 0o600)
+            getattr(os, "fchmod", lambda *_a: None)(fd, 0o600)
             with os.fdopen(fd, "wb") as handle:
                 handle.write(raw)
                 handle.flush()

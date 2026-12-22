@@ -273,7 +273,7 @@ class CabinRatchetStore:
         raw = (json.dumps(doc, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
         fd, tmp_name = tempfile.mkstemp(dir=str(self._path.parent), prefix=".cabin_ratchet_tmp_")
         try:
-            os.fchmod(fd, 0o600)
+            getattr(os, "fchmod", lambda *_a: None)(fd, 0o600)
             os.write(fd, raw)
             os.fsync(fd)
             os.close(fd)
@@ -288,7 +288,7 @@ class CabinRatchetStore:
             self._lock_path.parent.mkdir(parents=True, exist_ok=True)
             lfd = os.open(str(self._lock_path), os.O_CREAT | os.O_RDWR, 0o600)
             try:
-                os.fchmod(lfd, 0o600)
+                getattr(os, "fchmod", lambda *_a: None)(lfd, 0o600)
                 _flock_op(lfd)
                 return self._observe_under_flock(str(chat_id), cabin_kind, int(member_count))
             finally:

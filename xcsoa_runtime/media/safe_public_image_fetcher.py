@@ -283,7 +283,7 @@ def _flock_cache_file(lock_path: Path) -> Iterator[None]:
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
     try:
-        os.fchmod(fd, 0o600)
+        getattr(os, "fchmod", lambda *_a: None)(fd, 0o600)
         _flock_op(fd)
         yield
     finally:
@@ -343,7 +343,7 @@ class FeishuImageUploadTwoTierCache:
             raw = ("\n".join(lines) + "\n").encode("utf-8")
             fd, tmp_name = tempfile.mkstemp(dir=str(self._cache_path.parent), prefix=".img_cache_tmp_")
             try:
-                os.fchmod(fd, 0o600)
+                getattr(os, "fchmod", lambda *_a: None)(fd, 0o600)
                 os.write(fd, raw)
                 os.fsync(fd)
                 os.close(fd)

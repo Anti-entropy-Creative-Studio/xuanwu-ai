@@ -781,7 +781,7 @@ def _write_personal_todos_atomic_0600(data_root: Path | str, items: list[dict[st
     raw = (json.dumps(items[-100:], ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=".xw_todos_tmp_")
     try:
-        os.fchmod(fd, 0o600)
+        getattr(os, "fchmod", lambda *_a: None)(fd, 0o600)
         os.write(fd, raw)
         os.fsync(fd)
         os.close(fd)
