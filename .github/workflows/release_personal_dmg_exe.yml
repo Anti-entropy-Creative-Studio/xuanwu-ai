@@ -4,16 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Release version (e.g. 1.0.3)
+        description: Release version (e.g. 1.0.4)
         required: true
-        default: "1.0.3"
+        default: "1.0.4"
       build_installers:
-        description: Build heavy macOS DMG and Windows EXE installers (true only for shell releases)
+        description: Build installers (false, windows, or true for macOS DMG + Windows EXE)
         required: false
         default: "false"
         type: choice
         options:
           - "false"
+          - "windows"
           - "true"
   push:
     tags:
@@ -104,18 +105,18 @@ jobs:
           notes = "\n".join([
               f"## Xuanwu AI Personal Solo `{tag}`",
               "",
-              "- **3 秒免重装热更 + Windows 1.0.3 桌面壳完整权限（`min_shell_version: \"1.0.3\"`）**：macOS 与新壳用户打开应用 1.8 秒后顶栏一键完成 3 秒热更；Windows `v1.0.1 / v1.0.2` 老壳用户请安装下方 `v1.0.3` `.exe` 以启用 Tauri 2.13 全部 10 项原生宿主命令 ACL（0 字节触碰 `PersonVault`、账本与钥匙串）。",
-              "- **v1.0.3 核心升级**：",
+              "- **修复 Windows 启动闪退 P0（`WIN-BOOT-06`）**：双 Tauri 配置（`tauri.conf.json` 与 `tauri.windows.conf.json`）锁死 `app.windows[0].create = false` 与 `app.security = {\"capabilities\": [\"default\"], \"csp\": null}`，彻底消除 `a webview with label 'main' already exists (exit 101)`；主窗 `.build()?` 成功后才派生后台向量与守护线程，避免建窗异常时遗留后台孤儿线程；NSIS 预安装与预卸载钩子补齐 `xuanwu_ai_personal_desktop.exe` 进程清理，支持从 `v1.0.1 / v1.0.2 / v1.0.3` 无损覆盖升级（0 字节触碰 `PersonVault`、`ledger.db`、`MEMORY.md` 与系统钥匙串）。",
+              "- **3 秒免重装热更（`min_shell_version: \"1.0.3\"`）**：macOS `v1.0.3` 原生壳用户打开应用 1.8 秒后顶栏一键完成 3 秒热更；Windows 用户请直接下载安装下方 `Xuanwu_AI_Personal_v1.0.4_windows_x64_setup.exe`。",
+              "- **核心特性（继承自 v1.0.3）**：",
               "  - **情境主动管家（`xcsoa_runtime/steward/`）**：刚背完单词/完成任务即刻触发轻量关怀，饭点/晚安由侧车结合 F0 长期记忆动态推演具体茶饮与菜品（0 条硬编码死菜名）；",
               "  - **四路共享预算合流篮子（`ProactiveCoalescingBasket`）**：早安、习惯、周报、主动关怀四路免打扰合流，用户刚提过用餐自动核销当餐配额；",
               "  - **多态附件解析与四路混合召回**：支持 PDF/DOCX/XLSX/PNG 附件安全解析清洗（纯标准库无三方依赖兜底 + 路径穿越拦截），四路 RRF 融合 + 512 条向量 LRU 缓存 + 滑窗溢出无损字面量锚点；",
               "  - **Fail-Closed 安全加固与护盘心跳**：每实例 `0o600` 随机双密钥卡片防重放签名、60s/300s 节流心跳消除写盘风暴、`personal_solo_daemon.py` 模块化解耦与 `esbuild` 完整重编门户。",
               "- **热更包校验**：`xuanwu_personal_hotpatch.zip`（`{bytes}` B，SHA-256 `{sha}`）。".format(bytes=manifest["archive_bytes"], sha=sha256),
               "",
-              "### 完整桌面安装包 / Full Installers (`v1.0.3`)",
-              "- **macOS Apple Silicon (.dmg)**: 见下方 Release 附件 `Xuanwu_AI_Personal_v1.0.3_macos_arm64.dmg`",
-              "- **Windows 10/11 x64 (.exe)**: 由 GitHub Actions 自动构建并挂载 `Xuanwu_AI_Personal_v1.0.3_windows_x64_setup.exe`",
-              "- **技术白皮书 (PDF)**: 见下方 Release 附件 `Xuanwu_AI_Technical_Whitepaper_v1.1.pdf`",
+              "### 完整桌面安装包 / Full Installers (`v1.0.4`)",
+              "- **Windows 10/11 x64 (.exe)**: 由 GitHub Actions 自动构建并挂载 `Xuanwu_AI_Personal_v1.0.4_windows_x64_setup.exe`（含 `SHA256SUMS_WINDOWS.txt`）",
+              "- **macOS Apple Silicon (.dmg)**: macOS `v1.0.3` 用户可直接通过顶栏 3 秒热更升至 `v1.0.4-personal-solo`",
           ]) + "\n"
           (out_dir / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8")
           print(json.dumps(manifest, ensure_ascii=False, indent=2))
@@ -156,7 +157,7 @@ jobs:
         run: |
           TAG_VER=$(echo "${GITHUB_REF_NAME}" | sed -nE 's/^v([0-9]+\.[0-9]+\.[0-9]+).*/\1/p')
           VERSION="${{ inputs.version }}"
-          if [ -z "$VERSION" ]; then VERSION="${TAG_VER:-1.0.3}"; fi
+          if [ -z "$VERSION" ]; then VERSION="${TAG_VER:-1.0.4}"; fi
           python3 -B desktop/scripts/build_personal_desktop_app.py \
             --portal-html portal/dist/xuanwu_portal_v3_8_personal_solo_apache2.html \
             --onboarding-dir desktop/onboarding_assets \
@@ -173,8 +174,8 @@ jobs:
   build-windows-x64-exe:
     needs: contract-tests-and-audit
     if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.build_installers == 'true') ||
-      (startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-installer'))
+      (github.event_name == 'workflow_dispatch' && (inputs.build_installers == 'true' || inputs.build_installers == 'windows')) ||
+      startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -189,7 +190,7 @@ jobs:
         run: |
           $Ver = "${{ inputs.version }}"
           if ([string]::IsNullOrWhiteSpace($Ver) -and $env:GITHUB_REF_NAME -match '^v(\d+\.\d+\.\d+)') { $Ver = $Matches[1] }
-          if ([string]::IsNullOrWhiteSpace($Ver)) { $Ver = "1.0.3" }
+          if ([string]::IsNullOrWhiteSpace($Ver)) { $Ver = "1.0.4" }
           ./packaging/windows_nsis/build_windows_all_in_one.ps1 -Version $Ver
           Get-FileHash -Algorithm SHA256 desktop/dist_bundles/Xuanwu_AI_Personal_*_windows_x64_setup.exe | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path -Leaf $_.Path)" } | Set-Content -Encoding utf8 desktop/dist_bundles/SHA256SUMS_WINDOWS.txt
       - uses: actions/upload-artifact@v4
@@ -198,11 +199,13 @@ jobs:
           path: |
             desktop/dist_bundles/Xuanwu_AI_Personal_*_windows_x64_setup.exe
             desktop/dist_bundles/SHA256SUMS_WINDOWS.txt
-      - name: Attach Windows x64 EXE to GitHub Release (workflow_dispatch)
-        if: github.event_name == 'workflow_dispatch' && inputs.build_installers == 'true'
+      - name: Attach Windows x64 EXE to GitHub Release
+        if: >-
+          (github.event_name == 'workflow_dispatch' && (inputs.build_installers == 'true' || inputs.build_installers == 'windows')) ||
+          (startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-installer'))
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ inputs.version }}-personal-solo
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}-personal-solo', inputs.version) }}
           files: |
             desktop/dist_bundles/Xuanwu_AI_Personal_*_windows_x64_setup.exe
             desktop/dist_bundles/SHA256SUMS_WINDOWS.txt

@@ -222,7 +222,7 @@ class PersonalOnboardingWizard {
     return api;
   }
 
-  aclWarning = '桌面端权限阻止了检查更新，尚未查询 GitHub 发布源。请前往 GitHub 开源发布页下载新版 Windows 桌面安装包（v1.0.3 .exe）覆盖升级，零损本地账本与系统钥匙串。';
+  aclWarning = '桌面端权限阻止了检查更新，尚未查询 GitHub 发布源。请前往 GitHub 开源发布页下载新版 Windows 桌面安装包（v1.0.4 .exe）覆盖升级，零损本地账本与系统钥匙串。';
 
   stepNames = ['paths', 'embedding', 'model', 'feishu'];
   expected = ['1_paths_and_single_instance', '2_embedding_768d', '3_primary_model', '4_feishu_handshake'];
@@ -297,7 +297,7 @@ class PersonalOnboardingWizard {
       busy: false,
       channel: 'stable',
       githubRepo: 'Anti-entropy-Creative-Studio/xuanwu-ai',
-      currentVersion: '1.0.3-personal-solo',
+      currentVersion: '1.0.4-personal-solo',
       latestVersion: '',
       activeTag: 'builtin',
       previousTag: '',

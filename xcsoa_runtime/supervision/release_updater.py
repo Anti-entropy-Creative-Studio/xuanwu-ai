@@ -38,7 +38,7 @@ from xcsoa_runtime.workspace.weekly_html_hydration_fsm import (
 DEFAULT_GITHUB_REPO = "Anti-entropy-Creative-Studio/xuanwu-ai"
 DEFAULT_HEALTH_TIMEOUT_S = 15.0
 DEFAULT_UPDATE_CHANNEL = "stable"
-PERSONAL_CURRENT_VERSION = "1.0.3-personal-solo"
+PERSONAL_CURRENT_VERSION = "1.0.4-personal-solo"
 HOTPATCH_ASSET_NAME = "xuanwu_personal_hotpatch.zip"
 MANIFEST_ASSET_NAME = "xuanwu_release_manifest.json"
 

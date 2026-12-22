@@ -1,9 +1,14 @@
-# 玄武 AI 个人版 (Xuanwu AI Personal Solo `v1.0.3-personal-solo` · Apache-2.0)
+# 玄武 AI 个人版 (Xuanwu AI Personal Solo `v1.0.4-personal-solo` · Apache-2.0)
 
 本地优先、零写锁、单主理人专享的个人 AI 认知、情境主动管家与飞书私聊工作台。  
 Local-first, zero-write-lock, single-owner personal AI workbench with contextual proactive steward and Feishu P2P bot integration.
 
-## v1.0.3 升级亮点 / What's New in v1.0.3
+## v1.0.4 Windows 启动修复与安全加固 / What's New in v1.0.4
+
+- **修复 Windows 启动闪退 P0（`WIN-BOOT-06`）**：双 Tauri 配置（`tauri.conf.json` 与 `tauri.windows.conf.json`）强制锁死 `app.windows[0].create = false` 与 `app.security = {"capabilities": ["default"], "csp": null}`，避免 Tauri v2 自动预建 `main` 窗口与手动零信任建窗冲突导致 `a webview with label 'main' already exists (exit 101)`。
+- **建窗优先与 NSIS 覆盖安装加固**：`setup_desktop` 将后台向量与守护线程派生后移至主窗 `.build()?` 成功之后，消除建窗失败时的孤儿后台线程；NSIS 预安装与预卸载钩子补齐 `xuanwu_ai_personal_desktop.exe` 进程回收，100% 保留本地 `ledger.db` 与 `MEMORY.md`，兼容从 `v1.0.1 / v1.0.2 / v1.0.3` 直接覆盖升级。
+
+## v1.0.3 核心升级 / What's New in v1.0.3
 
 - **情境主动管家内核 (`xcsoa_runtime/steward/`)**：
   - **双路触发器 (`ProactiveTriggerMux`)**：支持任务/背词/学习打卡完成零等待即刻关怀（`PATH_INSTANT_TASK_COMPLETION`），以及 F0 凝结推进与早安/饭点定时窗口（`PATH_F0_CONDENSED_AND_CADENCE`）；全程只读已凝结 F0、L3 任务、L4 习惯与 L5 `MEMORY.md`（`0 B` 散 Raw 扫描）。

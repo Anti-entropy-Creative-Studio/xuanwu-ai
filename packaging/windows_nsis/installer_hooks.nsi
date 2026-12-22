@@ -4,6 +4,7 @@
 
 !macro NSIS_HOOK_PREINSTALL
   DetailPrint "Stopping lingering Xuanwu AI Personal processes before upgrade..."
+  nsExec::ExecToLog 'taskkill /F /T /IM "xuanwu_ai_personal_desktop.exe"'
   nsExec::ExecToLog 'taskkill /F /T /IM "xuanwu-desktop.exe"'
   nsExec::ExecToLog 'taskkill /F /T /IM "玄武 AI 个人版.exe"'
   nsExec::ExecToLog "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command $\"$$r = [System.IO.Path]::GetFullPath('$INSTDIR\resources\runtime'); Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith($$r, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }$\""
@@ -20,6 +21,7 @@
 
 !macro NSIS_HOOK_PREUNINSTALL
   DetailPrint "Stopping Xuanwu AI Personal processes before uninstall..."
+  nsExec::ExecToLog 'taskkill /F /T /IM "xuanwu_ai_personal_desktop.exe"'
   nsExec::ExecToLog 'taskkill /F /T /IM "xuanwu-desktop.exe"'
   nsExec::ExecToLog 'taskkill /F /T /IM "玄武 AI 个人版.exe"'
   nsExec::ExecToLog "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command $\"$$r = [System.IO.Path]::GetFullPath('$INSTDIR\resources\runtime'); Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith($$r, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }$\""

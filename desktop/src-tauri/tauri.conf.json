@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "玄武 AI 个人版",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "identifier": "ai.xuanwu.personal.desktop",
   "build": {
     "frontendDist": "../tauri_dist"
@@ -12,7 +12,8 @@
     "windows": [
       {
         "label": "main",
-        "title": "玄武 AI 个人版 (v1.0.3 · Apache-2.0)",
+        "create": false,
+        "title": "玄武 AI 个人版 (v1.0.4 · Apache-2.0)",
         "width": 1440,
         "height": 860,
         "minWidth": 1120,
@@ -24,10 +25,10 @@
       }
     ],
     "security": {
-      "csp": null,
       "capabilities": [
         "default"
-      ]
+      ],
+      "csp": null
     }
   },
   "bundle": {
