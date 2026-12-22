@@ -1,4 +1,4 @@
-//! Xuanwu AI Personal Solo (Apache-2.0) Tauri v2 Cross-Platform Desktop Shell (v1.0.1)
+//! Xuanwu AI Personal Solo (Apache-2.0) Tauri v2 Cross-Platform Desktop Shell (v1.0.3)
 //! Pure table-driven Rust IPC host for Windows / macOS / Linux.
 //! Hard invariants:
 //!   1. Never probes, restarts, or touches resident inference ports :8000 or :1234.
@@ -33,9 +33,9 @@ const DEFAULT_EMBEDDING_PORT: u16 = 11234;
 const DEFAULT_READONLY_BRIDGE_PORT: u16 = 8775;
 const DEFAULT_CONTROL_API_PORT: u16 = 8776;
 const PERSONAL_KEYCHAIN_SERVICE: &str = "ai.xuanwu.personal.credentials";
-const BUILTIN_APP_VERSION: &str = "1.0.1";
-const PERSONAL_VERSION_STR: &str = "1.0.1-personal-solo";
-const LOCAL_ASSET_CSP: &str = "default-src 'self' http://127.0.0.1:48776 http://127.0.0.1:11234 ipc: http://ipc.localhost tauri: data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' http://127.0.0.1:48776 data: blob:; media-src 'self' http://127.0.0.1:48776 data: blob:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:48776 http://127.0.0.1:11234 ipc: http://ipc.localhost";
+const BUILTIN_APP_VERSION: &str = "1.0.3";
+const PERSONAL_VERSION_STR: &str = "1.0.3-personal-solo";
+const LOCAL_ASSET_CSP: &str = "frame-ancestors 'none'; frame-src 'none'; child-src 'none'; object-src 'none'; default-src 'self' http://127.0.0.1:48776 http://127.0.0.1:11234 ipc: http://ipc.localhost tauri: data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' http://127.0.0.1:48776 data: blob:; media-src 'self' http://127.0.0.1:48776 data: blob:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:48776 http://127.0.0.1:11234 ipc: http://ipc.localhost";
 const STREAM_CHUNK_BYTES: usize = 131_072;
 
 #[cfg(target_os = "windows")]
@@ -61,7 +61,7 @@ static RUNTIME_STATE: OnceLock<ManagedRuntimeState> = OnceLock::new();
 
 fn runtime_state() -> &'static ManagedRuntimeState {
     RUNTIME_STATE.get_or_init(|| ManagedRuntimeState {
-        asset_port: Mutex::new(DEFAULT_ASSET_PORT),
+        asset_port: Mutex::new(0),
         embedding: Mutex::new(ManagedChildSlot {
             child: None,
             tag: String::new(),
@@ -416,6 +416,8 @@ fn handle_personal_reset_cache(params: &BTreeMap<String, Value>) -> Value {
     configure_headless_command(&mut cmd);
     let out = cmd
         .args([
+            "-X",
+            "utf8",
             "-B",
             "-m",
             "xcsoa_runtime.supervision.reinstall_cleaner",
@@ -440,21 +442,7 @@ fn handle_personal_reset_cache(params: &BTreeMap<String, Value>) -> Value {
             }
         }
     }
-    clear_dir_children_safe(&data_dir.join("locks"));
-    let ptr = data_dir.join("releases/active_release.json");
-    if ptr.is_file() {
-        quarantine_stale_overlay_pointer(&data_dir, &ptr);
-    }
-    let marker = data_dir.join("config/onboarding_completed.json");
-    if marker.is_file() {
-        let _ = fs::rename(&marker, data_dir.join("config/onboarding_completed.reset.bak"));
-    }
-    json!({
-        "ok": true,
-        "mode": mode,
-        "builtin_version": BUILTIN_APP_VERSION,
-        "fallback": "NATIVE_RUST_CLEANER"
-    })
+    json!({"ok": false, "reason": "RESET_FAILED"})
 }
 
 fn resolve_active_overlay_www() -> Option<PathBuf> {
@@ -676,6 +664,10 @@ fn handle_asset_connection(mut stream: TcpStream, res_dir: PathBuf) {
         "html" | "htm" => format!("Content-Security-Policy: {}\r\n", LOCAL_ASSET_CSP),
         _ => String::new(),
     };
+    let cache_ctrl = match ext.as_str() {
+        "mp4" | "webm" | "png" | "webp" | "woff2" => "private, max-age=300",
+        _ => "no-store",
+    };
     let range_choice = range_hdr.as_deref().and_then(|h| parse_byte_range(h, total));
     match range_choice {
         Some(Err(())) => {
@@ -688,8 +680,8 @@ fn handle_asset_connection(mut stream: TcpStream, res_dir: PathBuf) {
         Some(Ok((start, end))) => {
             let len = end - start + 1;
             let hdr = format!(
-                "HTTP/1.1 206 Partial Content\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {}-{}/{}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n{}Connection: close\r\n\r\n",
-                mime, start, end, total, len, csp_hdr
+                "HTTP/1.1 206 Partial Content\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {}-{}/{}\r\nContent-Length: {}\r\nCache-Control: {}\r\n{}Connection: close\r\n\r\n",
+                mime, start, end, total, len, cache_ctrl, csp_hdr
             );
             if stream.write_all(hdr.as_bytes()).is_ok() && method == "GET" {
                 stream_file_slice(&mut stream, &mut file, start, len);
@@ -697,8 +689,8 @@ fn handle_asset_connection(mut stream: TcpStream, res_dir: PathBuf) {
         }
         None => {
             let hdr = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nCache-Control: no-store\r\n{}Connection: close\r\n\r\n",
-                mime, total, csp_hdr
+                "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nCache-Control: {}\r\n{}Connection: close\r\n\r\n",
+                mime, total, cache_ctrl, csp_hdr
             );
             if stream.write_all(hdr.as_bytes()).is_ok() && method == "GET" {
                 stream_file_slice(&mut stream, &mut file, 0, total);
@@ -707,25 +699,554 @@ fn handle_asset_connection(mut stream: TcpStream, res_dir: PathBuf) {
     }
 }
 
+fn select_listener<T>(preferred: u16, bind: impl Fn(u16) -> Option<T>,
+                      port: impl Fn(&T) -> Option<u16>) -> Option<(T, u16)> {
+    let listener = bind(preferred).or_else(|| bind(0))?;
+    let actual = port(&listener).filter(|n| *n != 0)?;
+    Some((listener, actual))
+}
+
+static PAGE_GENERATION: Mutex<Option<String>> = Mutex::new(None);
+
+fn invalidate_document() {
+    if let Ok(mut page) = PAGE_GENERATION.lock() {
+        *page = None;
+    }
+}
+
+fn bind_document(view: &tauri::WebviewWindow, url: &Url, port: u16) {
+    use std::hash::{BuildHasher, Hasher};
+    if active_asset_port() != port || !trusted_view(view.label(), view.label(), url, port) {
+        return;
+    }
+    let id = format!("{:016x}{:016x}", std::collections::hash_map::RandomState::new().build_hasher().finish(),
+                     std::collections::hash_map::RandomState::new().build_hasher().finish());
+    let info = json!({"id":id, "href":url.as_str()});
+    let script = format!("if(window===window.top && location.href===({info}).href){{window.__XUANWU_PAGE__=Object.freeze({info});window.dispatchEvent(new Event('xuanwu-page-ready'))}}");
+    if let Ok(mut page) = PAGE_GENERATION.lock() {
+        *page = Some(id);
+    }
+    if view.eval(&script).is_err() {
+        invalidate_document();
+    }
+}
+
+fn invoke_current(invoke: &tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    let view = invoke.message.webview();
+    let port = active_asset_port();
+    let headers = invoke.message.headers();
+    let supplied = headers.get("x-xuanwu-page").and_then(|h| h.to_str().ok());
+    let current = PAGE_GENERATION.lock().ok().and_then(|p| p.clone());
+    supplied.is_some() && supplied == current.as_deref() && invoke.acl.is_some()
+        && view.url().is_ok_and(|url| trusted_view(view.window().label(), view.label(), &url, port))
+        && valid_host_args(invoke.message.command(), invoke.message.payload())
+        && permitted_route(invoke.message.payload(), port, supplied)
+}
+
+fn permitted_route(body: &tauri::ipc::InvokeBody, port: u16, page: Option<&str>) -> bool {
+    let tauri::ipc::InvokeBody::Json(args) = body else { return false };
+    let fresh = port != 0 && active_asset_port() == port && PAGE_GENERATION.lock()
+        .is_ok_and(|current| current.is_some() && current.as_deref() == page);
+    let Some(route) = args.get("route") else { return fresh };
+    let Some(row) = route.as_str().and_then(route_policy) else { return false };
+    fresh && row.get("params").and_then(Value::as_object).map_or(true, |fixed| {
+        fixed.iter().all(|(key, value)| args["params"].get(key.as_str()) == Some(value))
+    })
+}
+
+fn route_policy(route: &str) -> Option<&'static Value> {
+    let row = host_contract()["routes"].as_array()?.iter().find(|r| r["path"] == route)?;
+    let effects = &host_contract()["route_effect_table"];
+    let read = effects["READ_ROUTES"].as_array()?.contains(&row["key"]);
+    let change = effects["MUTATE_MAIN_WINDOW_ROUTES"].as_array()?.contains(&row["key"]);
+    (read != change && read == (row["effect"] == "read")).then_some(row)
+}
+
+fn trusted_asset(url: &Url, port: u16) -> bool {
+    port != 0 && url.as_str() == format!("http://127.0.0.1:{}/index.html", port)
+}
+
+fn bound_capability(port: u16) -> Result<tauri::ipc::CapabilityBuilder, Box<dyn std::error::Error>> {
+    let local: Value = serde_json::from_str(include_str!("../capabilities/default.json"))?;
+    if port == 0 || local["local"] != true || local["windows"] != json!(["main"]) || local.get("remote").is_some() {
+        return Err("INVALID_ASSET_POLICY".into());
+    }
+    let mut cap = tauri::ipc::CapabilityBuilder::new("bound-main")
+        .window("main")
+        .local(false)
+        .remote(format!("http://127.0.0.1:{}/", port))
+        .remote(format!("http://127.0.0.1:{}/index.html", port));
+    for permission in local["permissions"].as_array().ok_or("INVALID_PERMISSIONS")? {
+        cap = cap.permission(permission.as_str().ok_or("INVALID_PERMISSION")?);
+    }
+    Ok(cap)
+}
+
+fn host_contract() -> &'static Value {
+    static CONTRACT: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    CONTRACT.get_or_init(|| serde_json::from_str(
+        include_str!("../../contracts/host_commands_v1.json")
+    ).expect("invalid host command contract"))
+}
+
+fn valid_argument(value: Option<&Value>, kind: &Value) -> bool {
+    let spec = kind.as_str().unwrap_or_default();
+    let Some(item) = value else { return spec.ends_with('?') };
+    (spec.trim_end_matches('?') == "string" && item.is_string())
+        || (spec.trim_end_matches('?') == "object" && item.is_object())
+}
+
+fn valid_host_args(name: &str, body: &tauri::ipc::InvokeBody) -> bool {
+    let tauri::ipc::InvokeBody::Json(Value::Object(args)) = body else { return false };
+    let Some(fields) = host_contract()["commands"].as_array().and_then(|commands|
+        commands.iter().find(|c| c["name"] == name)
+    ).and_then(|c| c["args"].as_object()) else { return false };
+    fields.iter().all(|(k, kind)| valid_argument(args.get(k), kind))
+        && args.keys().all(|key| fields.contains_key(key))
+        && (!fields.contains_key("account") || (args["service"] == PERSONAL_KEYCHAIN_SERVICE
+            && matches!(args["account"].as_str(), Some("model_api_key" | "feishu_app_secret"))))
+}
+
+fn checked_route(route: &str, params: &BTreeMap<String, Value>) -> Result<(), String> {
+    let known = route_policy(route).is_some();
+    if !known {
+        return Err("UNKNOWN_ROUTE".into());
+    }
+    if route == "/api/personal/reset-cache" && param_str(params, "mode") != "reset-keep-ledger" {
+        return Err("INVALID_RESET_MODE".into());
+    }
+    Ok(())
+}
+
+fn trusted_view(window: &str, view: &str, url: &Url, port: u16) -> bool {
+    window == "main" && view == "main" && trusted_asset(url, port)
+}
+
+static ASSET_OWNER: Mutex<Option<std::sync::Weak<TcpListener>>> = Mutex::new(None);
+
+fn active_asset_port() -> u16 {
+    let port = runtime_state().asset_port.lock().map(|g| *g).unwrap_or(0);
+    let owner = ASSET_OWNER.lock().ok().and_then(|p| p.as_ref()?.upgrade());
+    owner.and_then(|listener| listener.local_addr().ok())
+        .filter(|a| a.ip().is_loopback() && a.port() == port).map(|a| a.port()).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod asset_tests {
+    use super::*;
+    #[test]
+    fn recovery_rejects_stale_or_unrelated_beats() {
+        let mut first = None;
+        let mut sample = json!({"state":"CONNECTED","pid":49,"feishu_app_id":"local",
+            "generation_id":"gen-49-100","started_at_ms":100,"heartbeat_ts_ms":110});
+        assert!(!advancing_beat(&mut first, &sample, "local", 49, 100, 115));
+        assert!(!advancing_beat(&mut first, &sample, "local", 49, 100, 115));
+        sample["heartbeat_ts_ms"] = json!(111);
+        assert!(!advancing_beat(&mut first, &sample, "other", 49, 100, 115));
+        assert!(!advancing_beat(&mut first, &sample, "local", 50, 100, 115));
+        assert!(!advancing_beat(&mut first, &sample, "local", 49, 100, 110));
+        assert!(!advancing_beat(&mut first, &sample, "local", 49, 100, 16000));
+        assert!(!advancing_beat(&mut first, &sample, "local", 49, 101, 115));
+        let mut drift = sample.clone();
+        drift["generation_id"] = json!("gen-49-101");
+        assert!(!advancing_beat(&mut first, &drift, "local", 49, 100, 115));
+        drift = sample.clone();
+        drift["started_at_ms"] = json!(101);
+        assert!(!advancing_beat(&mut first, &drift, "local", 49, 100, 115));
+        assert!(advancing_beat(&mut first, &sample, "local", 49, 100, 115));
+        let timed = recovery_result(json!({"ok":true, "reload_required":true}), true,
+                                     "RECOVERY_HEARTBEAT_TIMEOUT", true);
+        assert_eq!(timed["ok"], false);
+        assert_eq!(timed["reason"], "RECOVERY_HEARTBEAT_TIMEOUT");
+    }
+
+    #[cfg(target_os = "macos")]
+    mod controlled {
+        use super::*;
+
+        fn await_file(file: &Path) -> String {
+            let deadline = Instant::now() + Duration::from_secs(4);
+            while Instant::now() < deadline {
+                if let Ok(data) = fs::read_to_string(file) {
+                    if !data.is_empty() { return data; }
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            panic!("missing {}", file.display());
+        }
+
+        fn hold_socket() -> Option<std::net::UdpSocket> {
+            if env::var("RECOVERY_MODE").unwrap() == "files" { return None; }
+            let socket = std::net::UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+            let address = socket.local_addr().unwrap();
+            assert_eq!(address.ip().to_string(), "127.0.0.1");
+            assert!(![0, 8000, 1234, 8766, 8765, 48766, 48776].contains(&address.port()));
+            Some(socket)
+        }
+
+        fn worker(root: &Path, phase: &str) {
+            unsafe extern "C" { fn getppid() -> i32; }
+            let parent = unsafe { getppid() };
+            assert_eq!(parent.to_string(), env::var("OWNER_PID").unwrap());
+            let pid = std::process::id();
+            let born = now_unix_ms();
+            let generation = format!("gen-{pid}-{born}");
+            thread::sleep(Duration::from_millis(2));
+            let since = now_unix_ms();
+            let entry = root.join(phase);
+            let proof = format!("{parent} {generation}");
+            fs::write(entry.with_extension("new"), &proof).unwrap();
+            fs::rename(entry.with_extension("new"), entry.with_extension("identity")).unwrap();
+            assert_eq!(await_file(&entry.with_extension("ack")), proof);
+            assert_eq!(unsafe { getppid() }, parent);
+            let socket = hold_socket();
+            let address = socket.as_ref().map(|s| s.local_addr().unwrap().to_string());
+            let status = root.join("locks/personal_solo_daemon_status.json");
+            let started = Instant::now();
+            let mut count = 0;
+            let mut delay = Duration::from_millis(600);
+            let mut tick = Instant::now();
+            while started.elapsed() < Duration::from_secs(10) {
+                if entry.with_extension("finish").exists() { return; }
+                thread::sleep(Duration::from_millis(50));
+                if tick.elapsed() < delay { continue; }
+                let beat = json!({"state":"CONNECTED","pid":pid,"generation_id":generation,
+                    "started_at_ms":since,"heartbeat_ts_ms":now_unix_ms(),"feishu_app_id":"local"});
+                let raw = beat.to_string();
+                fs::write(entry.with_extension("beat"), &raw).unwrap();
+                fs::rename(entry.with_extension("beat"), &status).unwrap();
+                fs::write(entry.with_extension(format!("beat-{count}")), &raw).unwrap();
+                println!("phase={phase} parent={parent} socket={address:?} beat={raw}");
+                count += 1;
+                if phase == "fault" {
+                    thread::sleep(Duration::from_millis(850));
+                    std::process::exit(17);
+                }
+                tick = Instant::now();
+                delay = Duration::from_secs(5);
+            }
+            panic!("unacknowledged exit");
+        }
+
+        fn launch(phase: &str) -> u32 {
+            assert!(released_slot());
+            let root = resolve_personal_data_dir();
+            let parent = std::process::id();
+            let started = now_unix_ms();
+            let mut command = Command::new(env::current_exe().unwrap());
+            command.env_clear().current_dir(&root)
+                .args(["--exact", "asset_tests::controlled::release_process", "--test-threads=1", "--nocapture"])
+                .env("OWNER_PID", parent.to_string()).env("CHILD_PHASE", phase);
+            for key in ["XUANWU_DATA_DIR","XUANWU_RESOURCES_DIR","HOME","TMPDIR","RECOVERY_MODE"] {
+                command.env(key, env::var_os(key).unwrap());
+            }
+            let child = command.spawn().unwrap();
+            let pid = child.id();
+            assert!(![0,753,837,909,2620,29832,73723].contains(&pid));
+            let entry = root.join(phase);
+            let identity = await_file(&entry.with_extension("identity"));
+            let born: u64 = identity.strip_prefix(&format!("{parent} gen-{pid}-")).unwrap().parse().unwrap();
+            assert!(started <= born && born <= now_unix_ms());
+            let mut slot = runtime_state().daemon.lock().unwrap();
+            assert!(slot.child.is_none() && slot.tag.is_empty());
+            slot.tag = "local".into();
+            slot.child = Some(child);
+            drop(slot);
+            assert!(owned_daemon("local", pid));
+            println!("authorized {phase} {identity} {:?}", command);
+            fs::write(entry.with_extension("ack"), identity).unwrap();
+            pid
+        }
+
+        fn request_exit(child: &mut Child) -> std::io::Result<()> {
+            let root = resolve_personal_data_dir();
+            let identity = await_file(&root.join("original.identity"));
+            assert!(identity.starts_with(&format!("{} gen-{}-", std::process::id(), child.id())));
+            fs::write(root.join("original.finish"), b"stop")?;
+            let result = child.wait()?;
+            println!("original exit={result}");
+            assert!(result.success());
+            Ok(())
+        }
+
+        fn launch_from_pointer(id: &str) -> Result<u32, &'static str> {
+            assert_eq!(id, "local");
+            let root = resolve_personal_data_dir();
+            let current = read_release_pointer(&root.join("releases/active_release.json")).unwrap();
+            let tag = changed_release_tag(&current).unwrap();
+            assert_eq!(release_source(&current).unwrap(), root.join(&tag));
+            println!("launch source={tag}");
+            match tag.as_str() {
+                "99.1.0" => Ok(launch("restored")),
+                "99.2.0" => Ok(launch("fault")),
+                _ => panic!("unapproved release"),
+            }
+        }
+
+        fn overlay(root: &Path, tag: &str) -> Vec<u8> {
+            let dir = root.join(tag);
+            fs::create_dir(&dir).unwrap();
+            fs::create_dir(dir.join("xcsoa_runtime")).unwrap();
+            fs::write(dir.join("xcsoa_runtime/personal_solo_daemon.py"), b"").unwrap();
+            fs::write(dir.join("index.html"), b"offline").unwrap();
+            json!({"active_tag":tag,"www_dir":dir,"src_dir":dir}).to_string().into_bytes()
+        }
+
+        fn observed(root: &Path, phase: &str, i: usize) -> Value {
+            let raw = await_file(&root.join(format!("{phase}.beat-{i}")));
+            serde_json::from_str(&raw).unwrap()
+        }
+
+        fn check_restored(root: &Path, original: u32) {
+            let fault = observed(root, "fault", 0);
+            let first = observed(root, "restored", 0);
+            let next = observed(root, "restored", 1);
+            let pid = first["pid"].as_u64().unwrap() as u32;
+            assert_ne!(pid, original);
+            assert_ne!(fault["pid"], pid);
+            assert_ne!(fault["generation_id"], first["generation_id"]);
+            assert_eq!(first["generation_id"], next["generation_id"]);
+            let born = first["started_at_ms"].as_u64().unwrap();
+            assert_ne!(first["generation_id"], format!("gen-{pid}-{born}"));
+            let initial = first["heartbeat_ts_ms"].as_u64().unwrap();
+            assert!(initial >= born + 600);
+            assert!(next["heartbeat_ts_ms"].as_u64().unwrap() >= initial + 5_000);
+            assert!(owned_daemon("local", pid));
+            fs::write(root.join("restored.finish"), b"stop").unwrap();
+            let mut slot = runtime_state().daemon.lock().unwrap();
+            let status = slot.child.as_mut().unwrap().wait().unwrap();
+            println!("restored pid={pid} exit={status}");
+            assert!(status.success());
+            assert_eq!(confirm_update_exit(&mut slot, "local", pid, request_exit).unwrap(), "already_exited");
+        }
+
+        #[test]
+        fn release_process() {
+            let root = PathBuf::from(env::var_os("TMPDIR").expect("isolated root"));
+            assert_eq!(env::current_dir().unwrap(), root);
+            assert_eq!(root, PathBuf::from(env::var_os("XUANWU_DATA_DIR").unwrap()));
+            assert_eq!(root, root.canonicalize().unwrap());
+            if let Ok(phase) = env::var("CHILD_PHASE") { return worker(&root, &phase); }
+            fs::create_dir(root.join("locks")).unwrap();
+            fs::create_dir(root.join("releases")).unwrap();
+            let path = root.join("releases/active_release.json");
+            let old = overlay(&root, "99.1.0");
+            let new = overlay(&root, "99.2.0");
+            fs::write(root.join("original.bytes"), &old).unwrap();
+            fs::write(root.join("candidate.bytes"), &new).unwrap();
+            fs::write(&path, &old).unwrap();
+            let snapshot = read_release_pointer(&path).unwrap();
+            assert_eq!(snapshot.as_ref(), Some(&old));
+            let stopped = pause_for_update(&snapshot, &path, request_exit).unwrap();
+            let absent = switch_release(&path, &snapshot, &stopped, "apply-fast", "99.2.0",
+                || Err("UPDATER_EXIT_FAILED".into()), launch_from_pointer);
+            println!("stopped={absent}");
+            assert_eq!(absent["ok"], false);
+            assert_eq!(absent["recovery"]["daemon"], "not_running");
+            assert!(released_slot());
+            let original = launch("original");
+            assert_eq!(observed(&root, "original", 0)["pid"], original);
+            let saved = pause_for_update(&snapshot, &path, request_exit).unwrap();
+            assert_eq!(saved.old_pid, original);
+            assert_eq!(saved.stop_receipt, "exit_confirmed");
+            let result = switch_release(&path, &snapshot, &saved, "apply-fast", "99.2.0", || {
+                fs::write(&path, &new).unwrap();
+                assert_eq!(fs::read(&path).unwrap(), new);
+                Ok(json!({"ok":true,"active_tag":"99.2.0","status":"ACTIVATED","reload_required":true}))
+            }, launch_from_pointer);
+            println!("result={result}");
+            assert_eq!(result["ok"], false);
+            assert_eq!(result["reason"], "NEW_DAEMON_FAILED");
+            assert_eq!(result["activation"], "restart_failed");
+            assert_eq!(result["recovery"]["pointer_restored"], true);
+            assert_eq!(result["recovery"]["daemon"], "connected");
+            assert_eq!(fs::read(&path).unwrap(), old);
+            check_restored(&root, original);
+            assert!(released_slot());
+        }
+    }
+
+    #[test]
+    fn updater_error_recovery() {
+        use std::cell::Cell;
+        for outcome in [
+            Err("UPDATER_LAUNCH_FAILED".to_owned()),
+            decode_updater_output(true, false, br#"{"ok":true}"#),
+            decode_updater_output(false, true, b"{}"),
+            decode_updater_output(true, true, b""),
+            decode_updater_output(true, true, b"bad"),
+            decode_updater_output(true, true, b"{}"),
+            decode_updater_output(true, true, br#"{"ok":false,"reason":"CHECKSUM"}"#),
+            decode_updater_output(true, true, br#"{"ok":true,"reload_required":false}"#),
+        ] {
+            let restored = Cell::new(false);
+            let data = switch_with_recovery(Some("synthetic"), || outcome, || {
+                restored.set(true);
+                true
+            }, |id| {
+                assert!(restored.get());
+                assert_eq!(id, Some("synthetic"));
+                "connected"
+            });
+            assert_eq!(data["ok"], false);
+            assert_eq!(data["recovery"]["daemon"], "connected");
+        }
+    }
+
+    #[test]
+    fn updater_incomplete_switches_restore_on_disk() {
+        let root = PathBuf::from(std::env::var_os("TMPDIR").expect("isolated scratch"));
+        let dir = root.join(format!("switch-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("active_release.json");
+        fs::write(&path, br#"{"tag":"99.1.0"}"#).unwrap();
+        let old = read_release_pointer(&path).unwrap();
+        for invalid in [json!({"ok":true}), json!({"ok":true,"reload_required":false}),
+            json!({"ok":true,"reload_required":1}), json!({"ok":1,"reload_required":true}),
+            json!({"ok":true,"reload_required":true,"recovery":{"daemon":"unconfirmed"}})] {
+            let out = switch_with_recovery(None, || {
+                fs::write(&path, b"changed").unwrap();
+                Ok(invalid)
+            }, || restore_release_pointer(&path, &old), |owner| {
+                assert!(owner.is_none());
+                "not_running"
+            });
+            assert_eq!(out["ok"], false);
+            assert_eq!(out["recovery"]["was_running"], false);
+            assert_eq!(read_release_pointer(&path).unwrap(), old);
+        }
+        fs::remove_file(&path).unwrap();
+        let receipt = json!({"ok":true,"reload_required":true,"active_tag":"builtin","status":"ROLLED_BACK"});
+        let out = switch_with_recovery(None,
+            || verify_changed_release(&path, &old, "rollback", "", receipt),
+            || panic!("successful rollback"), |_| "not_running");
+        assert_eq!(out["ok"], true);
+        assert!(out.get("recovery").is_none());
+        fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn updater_absent_and_failed_daemon() {
+        let failure = || Err("UPDATER_EXIT_FAILED".to_string());
+        let data = switch_with_recovery(None, failure, || true, |id| {
+            assert!(id.is_none());
+            "not_running"
+        });
+        assert_eq!(data["recovery"]["was_running"], false);
+        let data = switch_with_recovery(Some("synthetic"), failure, || true, |_| "restart_failed");
+        assert_eq!(data["reason"], "RECOVERY_INCOMPLETE");
+        let data = switch_with_recovery(Some("synthetic"), failure, || false, |_| panic!());
+        assert_eq!(data["recovery"]["pointer_restored"], false);
+    }
+
+    #[test]
+    fn closed_host_contract() {
+        use tauri::ipc::InvokeBody;
+        let empty = BTreeMap::new();
+        for path in ["/unknown", "/api/personal/selfcheck?", "/api/personal/reset-cache"] {
+            assert!(checked_route(path, &empty).is_err());
+        }
+        assert!(checked_route("/api/personal/selfcheck", &empty).is_ok());
+        let body = InvokeBody::Json(json!({"service":"other", "account":"model_api_key"}));
+        assert!(!valid_host_args("xuanwu_keychain_get", &body));
+        assert!(!valid_host_args("unknown", &body));
+        let bad = InvokeBody::Json(json!({"payload":[], "extra":true}));
+        assert!(!valid_host_args("xuanwu_updater_check", &bad));
+        let check = InvokeBody::Json(json!({"payload":{}}));
+        assert!(valid_host_args("xuanwu_updater_check", &check));
+    }
+
+    #[test]
+    fn contract_routes() {
+        let rows = host_contract()["routes"].as_array().unwrap();
+        assert_eq!(rows.len(), 19);
+        let mut controls = Vec::new();
+        let mut native = 0;
+        for row in rows {
+            let path = row["path"].as_str().unwrap();
+            assert_eq!(route_policy(path), Some(row));
+            let key = row["key"].as_str().unwrap();
+            let found = native_handler(key).is_ok();
+            assert_eq!(found, row["handler"] == "native");
+            native += usize::from(found);
+            if row["effect"] != "read" {
+                controls.push(key);
+                assert!(found);
+            }
+            let args = json!({"route":path,"params":row.get("params").cloned().unwrap_or(json!({}))});
+            let body = tauri::ipc::InvokeBody::Json(args);
+            assert!(valid_host_args("xuanwu_readonly_get", &body));
+            assert!(!permitted_route(&body, 0, None));
+            assert!(!permitted_route(&body, 42, Some("expired")));
+            assert_eq!(active_asset_port(), 0);
+        }
+        controls.sort_unstable();
+        assert_eq!(controls, ["personalFeishuHandshake", "personalResetCache", "personalSaveOnboarding", "personalSelfCheck"]);
+        assert_eq!(native, 7);
+        assert!(native_handler("unknown").is_err());
+        assert!(route_policy("/unknown").is_none());
+        assert!(checked_route("/unknown", &BTreeMap::new()).is_err());
+        let reset = "/api/personal/reset-cache";
+        assert!(checked_route(reset, &BTreeMap::new()).is_err());
+        let valid = BTreeMap::from([("mode".to_owned(), json!("reset-keep-ledger"))]);
+        assert!(checked_route(reset, &valid).is_ok());
+        let bad = tauri::ipc::InvokeBody::Json(json!({"route": "unknown", "extra":1}));
+        assert!(!valid_host_args("xuanwu_readonly_get", &bad));
+        assert!(!valid_host_args("unknown", &bad));
+        listener_and_origin();
+    }
+
+    #[test]
+    fn listener_and_origin() {
+        assert_eq!(select_listener(41, Some, |p| Some(*p)), Some((41, 41)));
+        assert_eq!(select_listener(41, |p| (p == 0).then_some(42), |p| Some(*p)), Some((42, 42)));
+        assert_eq!(select_listener(41, |_| None::<u16>, |p| Some(*p)), None);
+        assert_eq!(select_listener(41, Some, |_| None), None);
+        let url = Url::parse("http://127.0.0.1:42/index.html").unwrap();
+        assert!(trusted_asset(&url, 42));
+        assert!(!trusted_view("main", "main", &url.join("/").unwrap(), 42));
+        assert!(!trusted_view("main", "main", &url.join("?redirect=1").unwrap(), 42));
+        assert!(bound_capability(0).is_err());
+        assert!(!trusted_view("aux", "main", &url, 42));
+        assert!(!trusted_view("main", "aux", &url, 42));
+        assert!(!trusted_view("main", "main", &url, 0));
+        assert!(!trusted_view("main", "main", &url, 41));
+        assert!(!trusted_view("main", "main", &Url::parse("http://localhost:42/index.html").unwrap(), 42));
+        assert!(trusted_view("main", "main", &url, 42));
+        assert!(!trusted_asset(&url, 41));
+        assert!(!trusted_asset(&url.join("/other").unwrap(), 42));
+    }
+}
+
 fn start_local_asset_server(res_dir: PathBuf) -> u16 {
     let preferred = resolve_port_safe("XUANWU_ASSET_PORT", DEFAULT_ASSET_PORT);
-    let listener = TcpListener::bind(("127.0.0.1", preferred))
-        .or_else(|_| TcpListener::bind(("127.0.0.1", 0)));
-    let listener = match listener {
-        Ok(l) => l,
-        Err(_) => return preferred,
-    };
-    let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(preferred);
-    if let Ok(mut g) = runtime_state().asset_port.lock() {
-        *g = bound_port;
+    let bound = select_listener(preferred, |port| TcpListener::bind(("127.0.0.1", port)).ok(),
+                                |listener| listener.local_addr().ok().map(|a| a.port()));
+    let Some((listener, bound_port)) = bound else { return 0 };
+    register_listener(listener, bound_port, res_dir).unwrap_or_default()
+}
+
+fn register_listener(listener: TcpListener, bound_port: u16, res_dir: PathBuf) -> Option<u16> {
+    let mut state = runtime_state().asset_port.lock().ok()?;
+    if *state != 0 { return None; }
+    let listener = std::sync::Arc::new(listener);
+    *ASSET_OWNER.lock().ok()? = Some(std::sync::Arc::downgrade(&listener));
+    *state = bound_port;
+    drop(state);
+    thread::spawn(move || accept_asset_connections(listener, res_dir));
+    Some(bound_port)
+}
+
+fn accept_asset_connections(listener: std::sync::Arc<TcpListener>, res_dir: PathBuf) {
+    for incoming in listener.incoming() {
+        let Ok(conn) = incoming else { break };
+        let res_clone = res_dir.clone();
+        thread::spawn(move || handle_asset_connection(conn, res_clone));
     }
-    thread::spawn(move || {
-        for conn in listener.incoming().flatten() {
-            let res_clone = res_dir.clone();
-            thread::spawn(move || handle_asset_connection(conn, res_clone));
-        }
-    });
-    bound_port
+    invalidate_document();
+    if let Ok(mut port) = runtime_state().asset_port.lock() {
+        *port = 0;
+    }
 }
 
 // =========================================================================
@@ -751,6 +1272,31 @@ fn open_append_log_pair(log_name: &str) -> (Stdio, Stdio) {
     }
 }
 
+fn confirm_update_exit(slot: &mut ManagedChildSlot, app: &str, pid: u32,
+                       request: fn(&mut Child) -> std::io::Result<()>) -> Result<&'static str, String> {
+    let child = slot.child.as_mut().ok_or("DAEMON_OWNER_UNKNOWN")?;
+    if pid == 0 || child.id() != pid || app.is_empty() || slot.tag != app {
+        return Err("DAEMON_OWNER_UNKNOWN".into());
+    }
+    let receipt = stop_update_child(child, request)?;
+    slot.child = None;
+    slot.tag.clear();
+    Ok(receipt)
+}
+
+fn stop_update_child(child: &mut std::process::Child, request: fn(&mut Child) -> std::io::Result<()>) -> Result<&'static str, String> {
+    if let Some(status) = child.try_wait().map_err(|_| "DAEMON_STATE_UNKNOWN")? {
+        #[cfg(test)]
+        println!("reaped pid={} exit={status}", child.id());
+        #[cfg(not(test))]
+        let _ = status;
+        return Ok("already_exited");
+    }
+    request(child).map_err(|_| "DAEMON_EXIT_UNCONFIRMED")?;
+    child.wait().map_err(|_| "DAEMON_EXIT_UNCONFIRMED")?;
+    Ok("exit_confirmed")
+}
+
 fn terminate_slot_child(slot: &mut ManagedChildSlot) {
     if let Some(mut child) = slot.child.take() {
         let _ = child.kill();
@@ -759,10 +1305,26 @@ fn terminate_slot_child(slot: &mut ManagedChildSlot) {
     slot.tag.clear();
 }
 
+fn verify_before_stop_handoff(lock_path: &Path) -> bool {
+    match fs::metadata(lock_path) {
+        Ok(meta) => meta.is_file(),
+        Err(_) => true,
+    }
+}
+
+fn release_single_instance_lock_safe(data_dir: &Path) {
+    let lock_path = data_dir.join("locks").join("personal_solo_instance.lock");
+    if verify_before_stop_handoff(&lock_path) {
+        let _ = fs::remove_file(&lock_path);
+    }
+}
+
 fn stop_personal_daemon() {
+    let data_dir = resolve_personal_data_dir();
     if let Ok(mut guard) = runtime_state().daemon.lock() {
         terminate_slot_child(&mut guard);
     }
+    release_single_instance_lock_safe(&data_dir);
 }
 
 fn stop_all_managed_children() {
@@ -868,7 +1430,7 @@ fn spawn_personal_daemon_for_app(app_id: &str) -> Result<u32, String> {
     let (stdout_io, stderr_io) = open_append_log_pair("personal_solo_daemon.log");
     let mut cmd = Command::new(py_bin);
     configure_headless_command(&mut cmd);
-    cmd.args(["-B", "-m", "xcsoa_runtime.personal_solo_daemon"])
+    cmd.args(["-X", "utf8", "-B", "-m", "xcsoa_runtime.personal_solo_daemon"])
         .env("PYTHONPATH", &py_path)
         .env("XUANWU_DATA_DIR", &data_dir)
         .env("PYTHONUTF8", "1")
@@ -1020,6 +1582,7 @@ fn http_get_local_json(port: u16, path_and_query: &str, bearer: Option<&str>) ->
     }
     let client = reqwest::blocking::Client::builder()
         .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_millis(2000))
         .build()
         .map_err(|e| e.to_string())?;
@@ -1054,7 +1617,7 @@ fn query_personal_readonly_indexer(route: &str) -> Option<Value> {
     let mut cmd = Command::new(py_bin);
     configure_headless_command(&mut cmd);
     let out = cmd
-        .arg("-B")
+        .args(["-X", "utf8", "-B"])
         .arg(&script)
         .arg("--query-route")
         .arg(route)
@@ -1204,6 +1767,45 @@ fn probe_feishu_ws_direct_and_daemon(app_id: &str, app_secret: &str) -> Value {
     }
 }
 
+fn config_temp(config: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let tmp = config.join(format!(".write-{}-{}", std::process::id(), stamp));
+    let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+    let result = file.write_all(bytes).and_then(|_| file.sync_all());
+    drop(file);
+    if let Err(err) = result {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(tmp)
+}
+
+fn write_config(path: &Path, payload: &Value) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec_pretty(payload)?;
+    let tmp = config_temp(path.parent().unwrap(), &bytes)?;
+    if let Err(err) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(tmp);
+        return Err(err);
+    }
+    if fs::read(path)? != bytes {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(())
+}
+
+fn probe_paths(root: &Path) -> std::io::Result<()> {
+    let config = root.join("config");
+    fs::create_dir_all(&config)?;
+    fs::create_dir_all(root.join("locks"))?;
+    let tmp = config_temp(&config, b"probe")?;
+    let path = config.join(".write_probe");
+    let published = fs::hard_link(&tmp, &path);
+    let cleanup = fs::remove_file(tmp);
+    published?;
+    fs::remove_file(path)?;
+    cleanup
+}
+
 fn handle_personal_onboarding_save(params: &BTreeMap<String, Value>) -> Value {
     let data_dir = resolve_personal_data_dir();
     let cfg_dir = data_dir.join("config");
@@ -1227,7 +1829,7 @@ fn handle_personal_onboarding_save(params: &BTreeMap<String, Value>) -> Value {
         "embedding_port": resolve_port_safe("XUANWU_EMBEDDING_PORT", DEFAULT_EMBEDDING_PORT),
         "keychain_service": PERSONAL_KEYCHAIN_SERVICE
     });
-    let ok = fs::write(&cfg_path, serde_json::to_string_pretty(&payload).unwrap_or_default()).is_ok();
+    let ok = write_config(&cfg_path, &payload).is_ok();
     json!({ "ok": ok, "config_path": cfg_path.to_string_lossy() })
 }
 
@@ -1241,8 +1843,7 @@ fn handle_personal_feishu_handshake(params: &BTreeMap<String, Value>) -> Value {
 
 fn handle_personal_selfcheck(params: &BTreeMap<String, Value>) -> Value {
     let data_dir = resolve_personal_data_dir();
-    let _ = fs::create_dir_all(data_dir.join("config"));
-    let _ = fs::create_dir_all(data_dir.join("locks"));
+    let paths_ok = probe_paths(&data_dir).is_ok();
     let emb = probe_embedding_11234();
     let emb_ok = emb["ok"].as_bool().unwrap_or(false);
     let model_url = param_str(params, "model_base_url");
@@ -1260,18 +1861,17 @@ fn handle_personal_selfcheck(params: &BTreeMap<String, Value>) -> Value {
             .unwrap_or("尚未配置飞书应用凭证")
             .to_string()
     };
-    let all_ok = emb_ok && model_ok && feishu_ok;
-    if all_ok {
-        let done_path = data_dir.join("config/onboarding_completed.json");
-        let _ = fs::write(
-            &done_path,
-            serde_json::to_string_pretty(&json!({ "completed": true, "edition": "personal_solo", "embedding_dim": 768 })).unwrap_or_default(),
-        );
-    }
+    let ready = paths_ok && emb_ok && model_ok && feishu_ok;
+    let marker_ok = ready && write_config(
+        &data_dir.join("config/onboarding_completed.json"),
+        &json!({"completed": true, "edition": "personal_solo", "embedding_dim": 768}),
+    ).is_ok();
     json!({
-        "ok": all_ok,
+        "ok": ready && marker_ok,
+        "marker_ok": marker_ok,
+        "marker_write_error": if ready && !marker_ok { "MARKER_WRITE_FAILED" } else { "" },
         "steps": {
-            "1_paths_and_single_instance": { "ok": true, "data_root": data_dir.to_string_lossy() },
+            "1_paths_and_single_instance": { "ok": paths_ok, "error": if paths_ok { "" } else { "PATH_PROBE_FAILED" } },
             "2_embedding_768d": emb,
             "3_primary_model": {
                 "ok": model_ok,
@@ -1293,32 +1893,55 @@ fn xuanwu_readonly_get(route: String, params: Option<BTreeMap<String, Value>>) -
         return Err("FORBIDDEN_RESIDENT_PORT".to_string());
     }
     let clean_params = params.unwrap_or_default();
-    match route.as_str() {
-        "/api/personal/embedding-health" => return Ok(probe_embedding_11234()),
-        "/api/personal/onboarding-save" => return Ok(handle_personal_onboarding_save(&clean_params)),
-        "/api/personal/feishu-handshake" => return Ok(handle_personal_feishu_handshake(&clean_params)),
-        "/api/personal/selfcheck" => return Ok(handle_personal_selfcheck(&clean_params)),
-        "/api/personal/onboarding-state" => return Ok(handle_personal_onboarding_state()),
-        "/api/personal/reset-cache" => return Ok(handle_personal_reset_cache(&clean_params)),
-        "/api/bridge/v1/system/update/status" => return run_personal_updater_cli("status", &json!({})),
-        _ => {}
+    checked_route(&route, &clean_params)?;
+    if route_policy(&route).is_some_and(|row| row["handler"] == "bridge_or_index") {
+        return bridge_response(route, clean_params);
+    }
+    let row = route_policy(&route).ok_or("UNKNOWN_ROUTE")?;
+    let handler = native_handler(row["key"].as_str().ok_or("UNKNOWN_ROUTE")?)?;
+    let value = handler(&clean_params)?;
+    if !value["ok"].is_boolean() || value.get("exit").is_some_and(|code| code.as_i64() != Some(0)) {
+        return Err("INVALID_HOST_RESPONSE".into());
+    }
+    Ok(value)
+}
+
+type NativeRoute = fn(&BTreeMap<String, Value>) -> Result<Value, String>;
+
+fn native_handler(key: &str) -> Result<NativeRoute, String> {
+    let table: [(&str, NativeRoute); 7] = [
+        ("personalEmbeddingHealth", |_| Ok(probe_embedding_11234())),
+        ("personalSaveOnboarding", |params| Ok(handle_personal_onboarding_save(params))),
+        ("personalFeishuHandshake", |params| Ok(handle_personal_feishu_handshake(params))),
+        ("personalSelfCheck", |params| Ok(handle_personal_selfcheck(params))),
+        ("personalOnboardingState", |_| Ok(handle_personal_onboarding_state())),
+        ("personalResetCache", |params| Ok(handle_personal_reset_cache(params))),
+        ("updaterStatus", |_| run_personal_updater_cli("status", &json!({}))),
+    ];
+    table.into_iter().find(|(name, _)| *name == key)
+        .map(|(_, handler)| handler).ok_or_else(|| "UNKNOWN_NATIVE_ROUTE".to_owned())
+}
+
+fn checked_read(value: Value) -> Result<Value, String> {
+    if value.is_array() || value.as_object().is_some_and(|fields| !fields.is_empty()) {
+        return Ok(value);
+    }
+    Err("INVALID_HOST_RESPONSE".into())
+}
+
+fn bridge_response(route: String, clean_params: BTreeMap<String, Value>) -> Result<Value, String> {
+    if route_policy(&route).map_or(true, |row| row["handler"] != "bridge_or_index") {
+        return Err("UNKNOWN_ROUTE".into());
     }
     let qs = build_query_string(&clean_params);
     let bridge_port = resolve_port_safe("XUANWU_READONLY_BRIDGE_PORT", DEFAULT_READONLY_BRIDGE_PORT);
     if let Ok(val) = http_get_local_json(bridge_port, &format!("{}{}", route, qs), None) {
-        return Ok(val);
+        return checked_read(val);
     }
     if let Some(indexed) = query_personal_readonly_indexer(&route) {
-        return Ok(indexed);
+        return checked_read(indexed);
     }
-    Ok(json!({
-        "ok": true,
-        "source": "PERSONAL_SOLO_LOCAL_FALLBACK",
-        "edition": "personal_solo",
-        "route": route,
-        "data_dir_exists": resolve_personal_data_dir().exists(),
-        "version": PERSONAL_VERSION_STR
-    }))
+    Err("READONLY_UNAVAILABLE".into())
 }
 
 // =========================================================================
@@ -1349,8 +1972,22 @@ fn decode_credential_blob(slice: &[u8]) -> String {
     String::from_utf8_lossy(slice).into_owned()
 }
 
+const MAX_WIN32_CRED_BLOB_BYTES: usize = 2560;
+
+fn split_utf16le_cred_blob_2560(value: &str) -> (Vec<u8>, Option<Vec<u8>>) {
+    let encoded: Vec<u8> = value.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+    match encoded.len() <= MAX_WIN32_CRED_BLOB_BYTES {
+        true => (encoded, None),
+        false => {
+            let cut = MAX_WIN32_CRED_BLOB_BYTES - (MAX_WIN32_CRED_BLOB_BYTES % 2);
+            let second_end = std::cmp::min(encoded.len(), cut * 2);
+            (encoded[..cut].to_vec(), Some(encoded[cut..second_end].to_vec()))
+        }
+    }
+}
+
 #[cfg(target_os = "windows")]
-fn win32_cred_read(target: &str) -> String {
+fn win32_cred_read_raw(target: &str) -> Option<Vec<u8>> {
     use std::ptr;
     use windows_sys::Win32::Security::Credentials::{
         CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC,
@@ -1359,49 +1996,82 @@ fn win32_cred_read(target: &str) -> String {
     let mut cred_ptr: *mut CREDENTIALW = ptr::null_mut();
     unsafe {
         if CredReadW(target_w.as_ptr(), CRED_TYPE_GENERIC, 0, &mut cred_ptr) == 0 || cred_ptr.is_null() {
-            return String::new();
+            return None;
         }
         let cred = *cred_ptr;
-        let secret = if !cred.CredentialBlob.is_null() && cred.CredentialBlobSize > 0 {
-            let slice = std::slice::from_raw_parts(cred.CredentialBlob, cred.CredentialBlobSize as usize);
-            decode_credential_blob(slice)
-        } else {
-            String::new()
+        let bytes = match !cred.CredentialBlob.is_null() && cred.CredentialBlobSize > 0 {
+            true => std::slice::from_raw_parts(cred.CredentialBlob, cred.CredentialBlobSize as usize).to_vec(),
+            false => Vec::new(),
         };
         CredFree(cred_ptr as *const core::ffi::c_void);
-        secret
+        Some(bytes)
     }
 }
 
 #[cfg(target_os = "windows")]
-fn win32_cred_write(target: &str, account: &str, value: &str) -> bool {
+fn win32_cred_read(target: &str) -> String {
+    let mut combined = match win32_cred_read_raw(target) {
+        Some(bytes) => bytes,
+        None => return String::new(),
+    };
+    let slot2 = format!("{}__slot2", target);
+    if let Some(part2) = win32_cred_read_raw(&slot2) {
+        combined.extend_from_slice(&part2);
+    }
+    decode_credential_blob(&combined)
+}
+
+#[cfg(target_os = "windows")]
+fn win32_cred_write_blob(target: &str, account: &str, blob: &[u8]) -> Result<(), u32> {
     use std::mem;
+    use windows_sys::Win32::Foundation::GetLastError;
     use windows_sys::Win32::Security::Credentials::{
         CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
     };
     let mut target_w = encode_wide_nul(target);
     let mut user_w = encode_wide_nul(account);
-    let mut blob: Vec<u8> = value.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+    let mut owned = blob.to_vec();
     unsafe {
         let mut cred: CREDENTIALW = mem::zeroed();
         cred.Type = CRED_TYPE_GENERIC;
         cred.TargetName = target_w.as_mut_ptr();
         cred.UserName = user_w.as_mut_ptr();
-        cred.CredentialBlobSize = blob.len() as u32;
-        cred.CredentialBlob = blob.as_mut_ptr();
+        cred.CredentialBlobSize = owned.len() as u32;
+        cred.CredentialBlob = owned.as_mut_ptr();
         cred.Persist = CRED_PERSIST_LOCAL_MACHINE;
-        CredWriteW(&cred, 0) != 0
+        match CredWriteW(&cred, 0) != 0 {
+            true => Ok(()),
+            false => Err(GetLastError()),
+        }
     }
+}
+
+#[cfg(target_os = "windows")]
+fn win32_cred_write(target: &str, account: &str, value: &str) -> Result<bool, String> {
+    let (slot1, slot2_opt) = split_utf16le_cred_blob_2560(value);
+    let slot2_target = format!("{}__slot2", target);
+    win32_cred_write_blob(target, account, &slot1).map_err(|code| format!("WIN32_CRED_WRITE_ERR_{}", code))?;
+    match slot2_opt {
+        Some(part2) => {
+            win32_cred_write_blob(&slot2_target, account, &part2)
+                .map_err(|code| format!("WIN32_CRED_SLOT2_ERR_{}", code))?;
+        }
+        None => {
+            let _ = win32_cred_delete(&slot2_target);
+        }
+    }
+    Ok(true)
 }
 
 #[cfg(target_os = "windows")]
 fn win32_cred_delete(target: &str) -> bool {
     use windows_sys::Win32::Security::Credentials::{CredDeleteW, CRED_TYPE_GENERIC};
     let target_w = encode_wide_nul(target);
+    let slot2_w = encode_wide_nul(&format!("{}__slot2", target));
     unsafe {
-        let _ = CredDeleteW(target_w.as_ptr(), CRED_TYPE_GENERIC, 0);
+        let _ = CredDeleteW(slot2_w.as_ptr(), CRED_TYPE_GENERIC, 0);
+        CredDeleteW(target_w.as_ptr(), CRED_TYPE_GENERIC, 0) != 0
     }
-    true
 }
 
 #[tauri::command]
@@ -1444,7 +2114,7 @@ fn xuanwu_keychain_set(service: String, account: String, value: String) -> Resul
     #[cfg(target_os = "windows")]
     {
         let target = format!("{}:{}", svc, account);
-        return Ok(win32_cred_write(&target, &account, &value));
+        return win32_cred_write(&target, &account, &value);
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -1458,10 +2128,10 @@ fn xuanwu_keychain_delete(service: String, account: String) -> Result<bool, Stri
     let svc = if service.is_empty() { PERSONAL_KEYCHAIN_SERVICE.to_string() } else { service };
     #[cfg(target_os = "macos")]
     {
-        let _ = Command::new("/usr/bin/security")
+        let output = Command::new("/usr/bin/security")
             .args(["delete-generic-password", "-s", &svc, "-a", &account])
-            .output();
-        return Ok(true);
+            .output().map_err(|_| "KEYCHAIN_UNAVAILABLE")?;
+        return Ok(output.status.success());
     }
     #[cfg(target_os = "windows")]
     {
@@ -1471,7 +2141,7 @@ fn xuanwu_keychain_delete(service: String, account: String) -> Result<bool, Stri
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (svc, account);
-        Ok(true)
+        Ok(false)
     }
 }
 
@@ -1497,22 +2167,53 @@ fn xuanwu_export_file(filename: String, content: String, mime: Option<String>) -
         .save_file();
     let target = match chosen {
         Some(p) => p,
-        None => return Ok(json!({ "ok": false, "cancelled": true, "filename": clean_name })),
+        None => {
+            return Ok(json!({
+                "ok": false,
+                "cancelled": true,
+                "status": "CANCELLED",
+                "filename": clean_name
+            }));
+        }
     };
-    fs::write(&target, content.as_bytes()).map_err(|e| e.to_string())?;
-    Ok(json!({
-        "ok": true,
-        "channel": "TAURI_SAVE_DIALOG",
-        "path": target.to_string_lossy(),
-        "bytes": content.len()
-    }))
+    match fs::write(&target, content.as_bytes()) {
+        Ok(()) => Ok(json!({
+            "ok": true,
+            "cancelled": false,
+            "status": "SAVED",
+            "channel": "TAURI_SAVE_DIALOG",
+            "path": target.to_string_lossy(),
+            "bytes": content.len()
+        })),
+        Err(err) => {
+            let status = match err.kind() {
+                std::io::ErrorKind::PermissionDenied => "PERMISSION_DENIED",
+                _ => "IO_ERROR",
+            };
+            Ok(json!({
+                "ok": false,
+                "cancelled": false,
+                "status": status,
+                "reason": status,
+                "error": err.to_string(),
+                "filename": clean_name
+            }))
+        }
+    }
 }
 
 #[tauri::command]
 fn xuanwu_live_state_subscribe(app: tauri::AppHandle, params: Option<BTreeMap<String, Value>>) -> Result<Value, String> {
     let snapshot = xuanwu_readonly_get("/api/readonly/weekly-report-state".to_string(), params)?;
-    let _ = app.emit("xuanwu://weekly-live-snapshot", &snapshot);
+    emit_weekly_snapshot(&app, &snapshot)?;
     Ok(json!({ "ok": true, "subscribed": true }))
+}
+
+fn emit_weekly_snapshot(app: &tauri::AppHandle, snapshot: &Value) -> Result<(), String> {
+    if snapshot["ok"] == false || snapshot.is_null() || snapshot == &json!({}) {
+        return Err("SNAPSHOT_UNAVAILABLE".into());
+    }
+    app.emit("xuanwu://weekly-live-snapshot", snapshot).map_err(|_| "EMIT_FAILED".to_string())
 }
 
 fn run_personal_updater_cli(action: &str, payload: &Value) -> Result<Value, String> {
@@ -1520,11 +2221,11 @@ fn run_personal_updater_cli(action: &str, payload: &Value) -> Result<Value, Stri
     let py_bin = resolve_bundled_python(&res_dir);
     let py_path = build_overlay_pythonpath(&res_dir);
     let data_dir = resolve_personal_data_dir();
-    let body = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
+    let body = serde_json::to_vec(payload).map_err(|_| "UPDATER_IO_FAILED")?;
     let mut cmd = Command::new(py_bin);
     configure_headless_command(&mut cmd);
     let mut child = cmd
-        .args(["-B", "-m", "xcsoa_runtime.supervision.release_updater", "--personal-cli", action])
+        .args(["-X", "utf8", "-B", "-m", "xcsoa_runtime.supervision.release_updater", "--personal-cli", action])
         .env("PYTHONPATH", &py_path)
         .env("XUANWU_DATA_DIR", &data_dir)
         .env("PYTHONUTF8", "1")
@@ -1533,14 +2234,432 @@ fn run_personal_updater_cli(action: &str, payload: &Value) -> Result<Value, Stri
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| e.to_string())?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(&body);
+        .map_err(|_| "UPDATER_LAUNCH_FAILED")?;
+    let sent = child.stdin.take().is_some_and(|mut input| input.write_all(&body).is_ok());
+    let out = child.wait_with_output().map_err(|_| "UPDATER_IO_FAILED")?;
+    decode_cli_exit(action, sent, out.status.code(), out.status.success(), &out.stdout)
+}
+
+fn source_failure(bytes: &[u8]) -> bool {
+    let Ok(data) = serde_json::from_slice::<Value>(bytes) else { return false };
+    data["ok"].as_bool() == Some(false) && data["state"] == "IDLE"
+        && data["reason"].as_str().is_some_and(|s| !s.trim().is_empty())
+        && data["active_tag"].as_str().is_some_and(|s| !s.trim().is_empty())
+        && data["previous_tag"].is_string()
+}
+
+fn decode_cli_exit(action: &str, sent: bool, code: Option<i32>, success: bool, bytes: &[u8]) -> Result<Value, String> {
+    if !success && sent && action == "check" && code == Some(1) && source_failure(bytes) {
+        return Ok(json!({"ok":false,"reason":"RELEASE_SOURCE_UNAVAILABLE","exit":1}));
     }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    Ok(serde_json::from_str::<Value>(&text)
-        .unwrap_or_else(|_| json!({ "ok": false, "reason": "UPDATER_BAD_OUTPUT" })))
+    decode_updater_output(sent, success && code == Some(0), bytes)
+}
+
+#[cfg(test)]
+mod cli_receipt_tests {
+    use super::*;
+
+    #[test]
+    fn release_source_requires_normal_check_failure() {
+        let failure = json!({"ok":false,"state":"IDLE","reason":"synthetic-private",
+            "active_tag":"builtin","previous_tag":""});
+        let bytes = failure.to_string();
+        let result = decode_cli_exit("check", true, Some(1), false, bytes.as_bytes()).unwrap();
+        assert_eq!(result, json!({"ok":false,"reason":"RELEASE_SOURCE_UNAVAILABLE","exit":1}));
+        for (action, code) in [("apply-fast", Some(1)), ("rollback", Some(1)),
+                               ("check", Some(2)), ("check", None)] {
+            assert!(decode_cli_exit(action, true, code, false, bytes.as_bytes()).is_err());
+        }
+        for (key, invalid) in [("ok", json!(true)), ("ok", json!(0)), ("state", json!("FAILED")),
+                              ("reason", json!(" ")), ("active_tag", json!("")), ("previous_tag", Value::Null)] {
+            let mut malformed = failure.clone();
+            malformed[key] = invalid;
+            assert!(decode_cli_exit("check", true, Some(1), false, malformed.to_string().as_bytes()).is_err());
+        }
+        assert!(decode_cli_exit("check", true, Some(1), false, b"bad").is_err());
+        assert!(decode_cli_exit("check", false, Some(1), false, bytes.as_bytes()).is_err());
+    }
+}
+
+fn valid_update_envelope(data: &Value) -> bool {
+    data["ok"].is_boolean() && (data["ok"] == false ||
+        (data.get("exit").map_or(true, |v| v.as_i64() == Some(0))
+          && ["error", "reason", "recovery"].iter().all(|key| data.get(*key).is_none())))
+}
+
+fn decode_updater_output(sent: bool, success: bool, bytes: &[u8]) -> Result<Value, String> {
+    if !success { return Err("UPDATER_EXIT_FAILED".into()); }
+    if !sent { return Err("UPDATER_IO_FAILED".into()); }
+    let data: Value = serde_json::from_slice(bytes).map_err(|_| "UPDATER_BAD_OUTPUT")?;
+    if !valid_update_envelope(&data) { return Err("UPDATER_BAD_OUTPUT".into()); }
+    Ok(data)
+}
+
+fn read_release_pointer(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.is_file() => fs::read(path).map(Some),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        _ => Err(std::io::ErrorKind::InvalidData.into()),
+    }
+}
+
+fn write_release_pointer(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension(format!("restore-{}", std::process::id()));
+    let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+    let written = file.write_all(bytes).and_then(|_| file.sync_all());
+    drop(file);
+    let result = written.and_then(|_| fs::rename(&tmp, path));
+    if result.is_err() { let _ = fs::remove_file(tmp); }
+    result
+}
+
+fn restore_release_pointer(path: &Path, old: &Option<Vec<u8>>) -> bool {
+    let Ok(current) = read_release_pointer(path) else { return false };
+    if current == *old { return true; }
+    let result = match old {
+        None => fs::remove_file(path),
+        Some(bytes) => write_release_pointer(path, bytes),
+    };
+    result.is_ok() && read_release_pointer(path).is_ok_and(|now| now == *old)
+}
+
+struct PausedRelease {
+    owner: Option<String>,
+    old_pid: u32,
+    tag: String,
+    generation: u64,
+    original_source: PathBuf,
+    stop_receipt: &'static str,
+}
+
+fn pause_for_update(old: &Option<Vec<u8>>, path: &Path, request: fn(&mut Child) -> std::io::Result<()>) -> Result<PausedRelease, String> {
+    let tag = changed_release_tag(old).filter(|t| !t.is_empty()).ok_or("POINTER_UNREADABLE")?;
+    let original_source = release_source(old).ok_or("POINTER_UNREADABLE")?;
+    let mut slot = runtime_state().daemon.lock().map_err(|_| "DAEMON_LOCK_FAILED")?;
+    let mut saved = PausedRelease { owner: None, old_pid: 0, tag, generation: now_unix_ms(),
+                                    original_source, stop_receipt: "not_running" };
+    if !read_release_pointer(path).is_ok_and(|now| &now == old) || release_source(old).as_ref() != Some(&saved.original_source) {
+        return Err("POINTER_UNREADABLE".into());
+    }
+    let Some(child) = slot.child.as_ref() else { return empty_update_slot(&slot, saved) };
+    saved.old_pid = child.id();
+    let app = slot.tag.clone();
+    saved.stop_receipt = confirm_update_exit(&mut slot, &app, saved.old_pid, request)?;
+    if saved.stop_receipt == "exit_confirmed" {
+        saved.owner = Some(app);
+    }
+    Ok(saved)
+}
+
+fn empty_update_slot(slot: &ManagedChildSlot, saved: PausedRelease) -> Result<PausedRelease, String> {
+    slot.tag.is_empty().then_some(saved).ok_or_else(|| "DAEMON_OWNER_UNKNOWN".into())
+}
+
+fn released_slot() -> bool {
+    runtime_state().daemon.lock().is_ok_and(|s| s.child.is_none() && s.tag.is_empty())
+}
+
+fn release_source(bytes: &Option<Vec<u8>>) -> Option<PathBuf> {
+    let resources = resolve_resources_dir();
+    let root = match bytes {
+        None => resources.join("runtime").join("src"),
+        Some(raw) => PathBuf::from(serde_json::from_slice::<Value>(raw).ok()?["src_dir"].as_str()?),
+    };
+    let module = root.join("xcsoa_runtime/personal_solo_daemon.py");
+    let search = build_overlay_pythonpath(&resources);
+    let actual = env::split_paths(&search).next()?.canonicalize().ok()?;
+    (module.is_file() && root.canonicalize().ok()? == actual).then_some(actual)
+}
+
+fn recovery_heartbeat(status: &Value, app: &str, pid: u32, started: u64, now: u64) -> bool {
+    let Some(heartbeat) = status["heartbeat_ts_ms"].as_u64() else { return false };
+    let Some(born) = status["started_at_ms"].as_u64() else { return false };
+    let prefix = format!("gen-{pid}-");
+    let generation = status["generation_id"].as_str().and_then(|s| s.strip_prefix(prefix.as_str()))
+        .and_then(|s| s.parse::<u64>().ok());
+    let current = generation.is_some_and(|ms| ms >= started && ms <= heartbeat);
+    status["state"] == "CONNECTED" && status["feishu_app_id"] == app
+        && pid > 0 && status["pid"].as_u64() == Some(u64::from(pid))
+        && current && born >= started && heartbeat >= born && heartbeat > started && heartbeat <= now && now - heartbeat <= 15_000
+}
+
+fn owned_daemon(app: &str, pid: u32) -> bool {
+    let Ok(mut guard) = runtime_state().daemon.lock() else { return false };
+    guard.tag == app && guard.child.as_mut().is_some_and(|p| p.id() == pid && matches!(p.try_wait(), Ok(None)))
+}
+
+fn stop_failed_generation(app: &str, pid: u32, reason: &'static str) -> &'static str {
+    let Ok(mut slot) = runtime_state().daemon.lock() else { return "exit_unconfirmed" };
+    if confirm_update_exit(&mut slot, app, pid, Child::kill).is_err() { return "exit_unconfirmed"; }
+    reason
+}
+
+#[derive(PartialEq, Debug)]
+struct RecoveryBeat {
+    generation: String,
+    born: u64,
+    timestamp: u64,
+}
+
+fn advancing_beat(previous: &mut Option<RecoveryBeat>, status: &Value,
+                  id: &str, pid: u32, start: u64, now: u64) -> bool {
+    if !recovery_heartbeat(status, id, pid, start, now) { return false; }
+    let beat = RecoveryBeat {
+        generation: status["generation_id"].as_str().unwrap_or_default().to_owned(),
+        born: status["started_at_ms"].as_u64().unwrap_or_default(),
+        timestamp: status["heartbeat_ts_ms"].as_u64().unwrap_or_default(),
+    };
+    let Some(first) = previous.as_ref() else {
+        *previous = Some(beat);
+        return false;
+    };
+    first.generation == beat.generation && first.born == beat.born && first.timestamp < beat.timestamp
+}
+
+fn wait_for_recovery(id: &str, pid: u32, source: &Path, start: u64, path: &Path,
+                     expected: &Option<Vec<u8>>) -> &'static str {
+    let mut previous = None;
+    let deadline = Instant::now() + Duration::from_secs(12);
+    while Instant::now() < deadline {
+        if !owned_daemon(id, pid) { return stop_failed_generation(id, pid, "restart_failed"); }
+        if read_daemon_status_json().is_some_and(|st| advancing_beat(&mut previous, &st, id, pid, start, now_unix_ms()))
+            && read_release_pointer(path).is_ok_and(|bytes| &bytes == expected) && owned_daemon(id, pid)
+            && release_source(expected).as_deref() == Some(source) {
+            return "connected";
+        }
+        thread::sleep(Duration::from_millis(250));
+    }
+    stop_failed_generation(id, pid, "RECOVERY_HEARTBEAT_TIMEOUT")
+}
+
+fn stopped_release_status(path: &Path, expected: &Option<Vec<u8>>) -> &'static str {
+    let Ok(mut slot) = runtime_state().daemon.lock() else { return "unconfirmed" };
+    let stopped = slot.child.as_mut().map_or(true, |child| matches!(child.try_wait(), Ok(Some(_))));
+    if stopped && read_release_pointer(path).is_ok_and(|bytes| &bytes == expected) { return "not_running"; }
+    "unconfirmed"
+}
+
+fn start_after_exit(id: &str) -> Result<u32, &'static str> {
+    if !released_slot() { return Err("exit_unconfirmed"); }
+    spawn_personal_daemon_for_app(id).map_err(|_| "restart_failed")
+}
+
+type ReleaseLaunch = fn(&str) -> Result<u32, &'static str>;
+
+fn resume_after_update(launch: ReleaseLaunch, owner: Option<&str>, saved: &PausedRelease, path: &Path,
+                       expected: &Option<Vec<u8>>) -> &'static str {
+    let Some(id) = owner else { return stopped_release_status(path, expected) };
+    let Some(source) = release_source(expected) else { return "unsafe_pointer" };
+    let start = now_unix_ms();
+    if start < saved.generation || !read_release_pointer(path).is_ok_and(|bytes| &bytes == expected) {
+        return "unsafe_pointer";
+    }
+    launch(id).map(|pid| confirm_generation(saved, path, expected, id, pid, &source, start))
+        .unwrap_or_else(|reason| reason)
+}
+
+fn confirm_generation(saved: &PausedRelease, path: &Path, expected: &Option<Vec<u8>>,
+                      id: &str, pid: u32, source: &Path, start: u64) -> &'static str {
+    if pid == 0 || pid == saved.old_pid {
+        return stop_failed_generation(id, pid, "restart_failed");
+    }
+    wait_for_recovery(id, pid, source, start, path, expected)
+}
+
+fn require_original_slot(path: &Path, old: &Option<Vec<u8>>, saved: &PausedRelease) -> Result<(), String> {
+    if !released_slot() || !read_release_pointer(path).is_ok_and(|now| &now == old)
+        || release_source(old).as_ref() != Some(&saved.original_source) {
+        return Err("DAEMON_OWNER_UNKNOWN".into());
+    }
+    Ok(())
+}
+
+fn resume_confirmed(launch: ReleaseLaunch, blocked: &std::cell::Cell<bool>, owner: Option<&str>, saved: &PausedRelease,
+                    path: &Path, expected: &Option<Vec<u8>>) -> &'static str {
+    if blocked.get() { return "exit_unconfirmed"; }
+    resume_after_update(launch, owner, saved, path, expected)
+}
+
+fn transactional_switch(path: &Path, old: &Option<Vec<u8>>, saved: &PausedRelease, action: &str,
+                        target: &str, payload: &Value) -> Value {
+    switch_release(path, old, saved, action, target, || run_personal_updater_cli(action, payload), start_after_exit)
+}
+
+fn switch_release(path: &Path, old: &Option<Vec<u8>>, saved: &PausedRelease, action: &str,
+                  target: &str, execute: impl FnOnce() -> Result<Value, String>, launch: ReleaseLaunch) -> Value {
+    let expected = std::cell::RefCell::new(old.clone());
+    let blocked = std::cell::Cell::new(false);
+    let mut result = switch_with_recovery(saved.owner.as_deref(), || {
+        require_original_slot(path, old, saved).map_err(|error| {
+            blocked.set(true);
+            error
+        })?;
+        let data = execute()?;
+        let verified = verify_changed_release(path, old, action, target, data)?;
+        if switch_confirmed(&verified) {
+            let current = read_release_pointer(path).map_err(|_| "RELEASE_UNREADABLE")?;
+            let tag = changed_release_tag(&current).ok_or("RELEASE_UNREADABLE")?;
+            if !matches_switch(action, target, &verified, &tag) { return Err("RELEASE_UNREADABLE".into()); }
+            expected.replace(current);
+        }
+        Ok(verified)
+    }, || {
+        expected.replace(old.clone());
+        restore_release_pointer(path, old) && readable_release(path, "")
+            && changed_release_tag(old).as_ref() == Some(&saved.tag)
+            && release_source(old).as_ref() == Some(&saved.original_source)
+    }, |owner| {
+        let state = resume_confirmed(launch, &blocked, owner, saved, path, &expected.borrow());
+        blocked.set(state == "exit_unconfirmed");
+        state
+    });
+    result["stop_receipt"] = json!(saved.stop_receipt);
+    result
+}
+
+fn valid_release_target(root: &Path, payload: &Value) -> bool {
+    let tag = payload["tag"].as_str().unwrap_or_default();
+    let digest = payload["expected_sha256"].as_str().unwrap_or_default();
+    !tag.is_empty() && tag.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && !tag.ends_with('.') && tag.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+        && digest.len() == 64 && digest.bytes().all(|c| c.is_ascii_hexdigit())
+        && matches!(fs::symlink_metadata(root.join(tag)), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
+fn readable_overlay(bytes: &[u8], target: &str) -> bool {
+    let Ok(doc) = serde_json::from_slice::<Value>(bytes) else { return false };
+    let tag = ["active_tag", "tag", "version"].iter().find_map(|&key| doc[key].as_str()).unwrap_or("");
+    !is_overlay_tag_stale(tag) && !tag.eq_ignore_ascii_case(target)
+        && readable_asset(&doc, "src_dir", "xcsoa_runtime/personal_solo_daemon.py", target)
+        && readable_asset(&doc, "www_dir", "index.html", target)
+}
+
+fn readable_asset(doc: &Value, field: &str, file: &str, target: &str) -> bool {
+    let Some(raw) = doc[field].as_str() else { return false };
+    let Ok(dir) = Path::new(raw).canonicalize() else { return false };
+    !dir.components().any(|part| part.as_os_str().to_string_lossy().eq_ignore_ascii_case(target))
+        && File::open(dir.join(file)).is_ok()
+}
+
+fn readable_release(path: &Path, target: &str) -> bool {
+    let Some(root) = path.parent().and_then(Path::parent) else { return false };
+    if fs::read_dir(root).is_err() { return false; }
+    match read_release_pointer(path) {
+        Ok(None) => true,
+        Ok(Some(bytes)) => readable_overlay(&bytes, target),
+        Err(_) => false,
+    }
+}
+
+fn switch_confirmed(data: &Value) -> bool {
+    data["ok"].as_bool() == Some(true) && data["reload_required"].as_bool() == Some(true)
+        && ["recovery", "reason", "error"].iter().all(|key| data.get(*key).is_none())
+}
+
+fn changed_release_tag(bytes: &Option<Vec<u8>>) -> Option<String> {
+    let Some(raw) = bytes else { return Some("builtin".into()) };
+    let doc: Value = serde_json::from_slice(raw).ok()?;
+    let mut tags = ["active_tag", "tag", "version"].into_iter().filter_map(|key| doc[key].as_str());
+    let tag = tags.next()?;
+    (!tags.any(|other| other != tag) && !tag.trim().is_empty() && tag.trim() == tag).then(|| tag.to_owned())
+}
+
+fn matches_switch(action: &str, target: &str, data: &Value, tag: &str) -> bool {
+    let status = if action == "apply-fast" { "ACTIVATED" } else { "ROLLED_BACK" };
+    data["active_tag"] == tag && data["status"] == status
+        && (action != "apply-fast" || (target == tag && tag != "builtin"))
+}
+
+fn verify_changed_release(path: &Path, old: &Option<Vec<u8>>, action: &str, target: &str, data: Value) -> Result<Value, String> {
+    if !switch_confirmed(&data) { return Ok(data); }
+    let next = read_release_pointer(path).map_err(|_| "RELEASE_UNREADABLE")?;
+    let tag = changed_release_tag(&next).ok_or("RELEASE_UNREADABLE")?;
+    if !readable_release(path, "") || next == *old || changed_release_tag(old).as_ref() == Some(&tag)
+        || !matches_switch(action, target, &data, &tag) {
+        return Err("RELEASE_UNREADABLE".into());
+    }
+    Ok(data)
+}
+
+fn switch_outcome(data: Value) -> Value {
+    if data["ok"] == false || switch_confirmed(&data) { return data; }
+    json!({"ok":false,"reason":"SWITCH_UNCONFIRMED"})
+}
+
+fn daemon_verified(was_running: bool, daemon: &str) -> bool {
+    daemon == if was_running { "connected" } else { "not_running" }
+}
+
+fn failure_receipt(mut data: Value, pointer: bool, daemon: &str, was_running: bool) -> Value {
+    data["ok"] = json!(false);
+    data["recovery"] = json!({
+        "pointer_restored": pointer, "was_running": was_running, "daemon": daemon,
+    });
+    data
+}
+
+fn recovery_reason(daemon: &str) -> &'static str {
+    if daemon == "RECOVERY_HEARTBEAT_TIMEOUT" { return "RECOVERY_HEARTBEAT_TIMEOUT"; }
+    "RECOVERY_INCOMPLETE"
+}
+
+fn recovery_result(mut data: Value, pointer: bool, daemon: &str, was_running: bool) -> Value {
+    if !pointer || !daemon_verified(was_running, daemon) {
+        let primary = data["reason"].clone();
+        data["switch_failure"] = primary;
+        data["reason"] = json!(recovery_reason(daemon));
+        return failure_receipt(data, pointer, daemon, was_running);
+    }
+    verified_switch_or_failure(data, pointer, daemon, was_running)
+}
+
+fn verified_switch_or_failure(data: Value, pointer: bool, daemon: &str, was_running: bool) -> Value {
+    if switch_confirmed(&data) { return data; }
+    failure_receipt(data, pointer, daemon, was_running)
+}
+
+fn switch_with_recovery(
+    owner: Option<&str>,
+    execute: impl FnOnce() -> Result<Value, String>,
+    restore: impl Fn() -> bool,
+    resume: impl Fn(Option<&str>) -> &'static str,
+) -> Value {
+    let data = execute().unwrap_or_else(|reason| json!({"ok":false,"reason":reason}));
+    let data = switch_outcome(data);
+    let committed = switch_confirmed(&data);
+    let mut pointer = committed || restore();
+    let mut daemon = if pointer { resume(owner) } else { "unsafe_pointer" };
+    if committed && !daemon_verified(owner.is_some(), daemon) {
+        let first = daemon;
+        pointer = restore();
+        daemon = if pointer { resume(owner) } else { "unsafe_pointer" };
+        return recovery_result(json!({"ok":false,"reason":"NEW_DAEMON_FAILED","activation":first}), pointer, daemon, owner.is_some());
+    }
+    recovery_result(data, pointer, daemon, owner.is_some())
+}
+
+fn change_personal_release(app: tauri::AppHandle, action: &str, payload: Value) -> Result<Value, String> {
+    static CHANGE: Mutex<()> = Mutex::new(());
+    let _lock = CHANGE.try_lock().map_err(|_| "UPDATE_BUSY")?;
+    let path = resolve_personal_data_dir().join("releases/active_release.json");
+    let target = payload["tag"].as_str().unwrap_or_default();
+    if action == "apply-fast" && !path.parent().is_some_and(|p| valid_release_target(p, &payload)) {
+        return Err("UNSAFE_RELEASE_TARGET".into());
+    }
+    if !readable_release(&path, target) { return Err("POINTER_UNREADABLE".into()); }
+    let old = read_release_pointer(&path).map_err(|_| "POINTER_SNAPSHOT_FAILED")?;
+    let saved = pause_for_update(&old, &path, Child::kill)?;
+    let result = transactional_switch(&path, &old, &saved, action, target, &payload);
+    reload_switched(app, &result);
+    Ok(result)
+}
+
+fn reload_switched(app: tauri::AppHandle, result: &Value) {
+    if result["ok"] == true && result["reload_required"] == true {
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.eval("window.setTimeout(() => window.location.reload(), 550);");
+        }
+    }
 }
 
 #[tauri::command]
@@ -1551,31 +2670,12 @@ fn xuanwu_updater_check(payload: Option<Value>) -> Result<Value, String> {
 
 #[tauri::command]
 fn xuanwu_updater_apply_fast(app: tauri::AppHandle, payload: Option<Value>) -> Result<Value, String> {
-    let body = payload.unwrap_or_else(|| Value::Object(Map::new()));
-    // Release Windows NTFS file locks & SingleInstanceLock before overlay extraction and switch.
-    stop_personal_daemon();
-    let res = run_personal_updater_cli("apply-fast", &body)?;
-    if res["ok"].as_bool().unwrap_or(false) && res["reload_required"].as_bool().unwrap_or(false) {
-        auto_start_daemon_if_onboarded();
-        if let Some(w) = app.get_webview_window("main") {
-            let _ = w.eval("window.setTimeout(() => window.location.reload(), 550);");
-        }
-    }
-    Ok(res)
+    change_personal_release(app, "apply-fast", payload.unwrap_or_default())
 }
 
 #[tauri::command]
 fn xuanwu_updater_rollback(app: tauri::AppHandle, payload: Option<Value>) -> Result<Value, String> {
-    let body = payload.unwrap_or_else(|| Value::Object(Map::new()));
-    stop_personal_daemon();
-    let res = run_personal_updater_cli("rollback", &body)?;
-    if res["ok"].as_bool().unwrap_or(false) && res["reload_required"].as_bool().unwrap_or(false) {
-        auto_start_daemon_if_onboarded();
-        if let Some(w) = app.get_webview_window("main") {
-            let _ = w.eval("window.setTimeout(() => window.location.reload(), 550);");
-        }
-    }
-    Ok(res)
+    change_personal_release(app, "rollback", payload.unwrap_or_default())
 }
 
 #[tauri::command]
@@ -1595,7 +2695,7 @@ fn xuanwu_memory_md_save_user_edit(payload: Value) -> Result<Value, String> {
     let mut cmd = Command::new(py_bin);
     configure_headless_command(&mut cmd);
     let mut child = cmd
-        .arg("-B")
+        .args(["-X", "utf8", "-B"])
         .arg(&script)
         .env("PYTHONPATH", &py_path)
         .env("XUANWU_DATA_DIR", &data_dir)
@@ -1612,8 +2712,15 @@ fn xuanwu_memory_md_save_user_edit(payload: Value) -> Result<Value, String> {
     }
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&out.stdout);
-    Ok(serde_json::from_str::<Value>(&text)
-        .unwrap_or_else(|_| json!({ "ok": false, "reason": "MEMORY_WRITER_BAD_OUTPUT" })))
+    memory_receipt(&text, out.status.success())
+}
+
+fn memory_receipt(text: &str, success: bool) -> Result<Value, String> {
+    let data = serde_json::from_str::<Value>(text).map_err(|_| "MEMORY_WRITER_BAD_OUTPUT")?;
+    if !success || !data["ok"].is_boolean() {
+        return Err("MEMORY_WRITER_FAILED".into());
+    }
+    Ok(data)
 }
 
 fn compute_ledger_cursor_digest() -> String {
@@ -1696,7 +2803,7 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut tray_builder = TrayIconBuilder::new()
         .icon(icon)
-        .tooltip("玄武 AI 个人版 (v1.0.1 · Apache-2.0)")
+        .tooltip("玄武 AI 个人版 (v1.0.3 · Apache-2.0)")
         .menu(&menu)
         .on_menu_event(|app_handle, event| {
             let id = event.id().as_ref();
@@ -1732,30 +2839,48 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn setup_desktop(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let res_dir = resolve_resources_dir();
+    let _ = reconcile_version_upgrade_and_clean(&res_dir);
+    let asset_port = start_local_asset_server(res_dir.clone());
+    if asset_port == 0 {
+        return Err("ASSET_BIND_FAILED".into());
+    }
+    app.add_capability(bound_capability(asset_port)?)?;
+    let res_for_bg = res_dir.clone();
+    thread::spawn(move || {
+        start_bundled_embedding_if_needed(&res_for_bg);
+        auto_start_daemon_if_onboarded();
+    });
+    let target_url = format!("http://127.0.0.1:{}/index.html", asset_port).parse::<Url>()?;
+    let mut config = app.config().app.windows[0].clone();
+    config.url = tauri::WebviewUrl::External(target_url.clone());
+    tauri::WebviewWindowBuilder::from_config(app, &config)?
+        .on_navigation(move |url| {
+            let trusted = active_asset_port() == asset_port && trusted_asset(url, asset_port);
+            if trusted { invalidate_document(); }
+            trusted
+        })
+        .on_page_load(move |view, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                bind_document(&view, payload.url(), asset_port);
+            }
+        })
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+        .initialization_script_for_all_frames(
+            "if (window !== window.top) { window.stop(); document.replaceChildren(); }"
+        )
+        .build()?;
+    let _ = setup_tray(app);
+    start_ledger_cursor_watcher(app.handle().clone());
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = load_control_bearer_token();
     let _ = DEFAULT_CONTROL_API_PORT;
-    let app = tauri::Builder::default()
-        .setup(|app| {
-            let res_dir = resolve_resources_dir();
-            let _ = reconcile_version_upgrade_and_clean(&res_dir);
-            let asset_port = start_local_asset_server(res_dir.clone());
-            let res_for_bg = res_dir.clone();
-            thread::spawn(move || {
-                start_bundled_embedding_if_needed(&res_for_bg);
-                auto_start_daemon_if_onboarded();
-            });
-            if let Some(w) = app.get_webview_window("main") {
-                if let Ok(target_url) = format!("http://127.0.0.1:{}/index.html", asset_port).parse::<Url>() {
-                    let _ = w.navigate(target_url);
-                }
-            }
-            let _ = setup_tray(app);
-            start_ledger_cursor_watcher(app.handle().clone());
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
+    let commands: Box<tauri::ipc::InvokeHandler<tauri::Wry>> = Box::new(tauri::generate_handler![
             xuanwu_readonly_get,
             xuanwu_keychain_get,
             xuanwu_keychain_set,
@@ -1766,7 +2891,16 @@ pub fn run() {
             xuanwu_updater_apply_fast,
             xuanwu_updater_rollback,
             xuanwu_memory_md_save_user_edit
-        ])
+        ]);
+    let app = tauri::Builder::default()
+        .setup(setup_desktop)
+        .invoke_handler(move |invoke| {
+            if !invoke_current(&invoke) {
+                invoke.resolver.reject("UNTRUSTED_ASSET_ORIGIN");
+                return true;
+            }
+            commands(invoke)
+        })
         .build(tauri::generate_context!())
         .expect("error while building Xuanwu AI Personal Solo application");
 

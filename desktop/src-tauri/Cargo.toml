@@ -1,6 +1,6 @@
 [package]
 name = "xuanwu_ai_personal_desktop"
-version = "1.0.1"
+version = "1.0.3"
 description = "Xuanwu AI Personal Solo (Apache-2.0) Desktop Application"
 authors = ["Anti-Entropy Studio (yidewen)"]
 edition = "2021"

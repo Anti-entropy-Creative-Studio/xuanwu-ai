@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-xuanwu-readonly-get"
+description = "Enables the xuanwu_readonly_get command without any pre-configured scope."
+commands.allow = ["xuanwu_readonly_get"]
+
+[[permission]]
+identifier = "deny-xuanwu-readonly-get"
+description = "Denies the xuanwu_readonly_get command without any pre-configured scope."
+commands.deny = ["xuanwu_readonly_get"]

@@ -30,44 +30,60 @@ const MODE_DETECTOR_TABLE = Object.freeze([
   { mode: HOST_MODES.FILE_OFFLINE_SNAPSHOT, test: () => true }
 ]);
 
-// Logical route name -> same-origin GET path (also forwarded verbatim to the Tauri readonly command).
-export const HOST_ROUTE_TABLE = Object.freeze({
-  liveCursor: '/api/readonly/live-cursor',
-  dialogueState: '/api/readonly/dialogue-state',
-  memoryState: '/api/readonly/memory-state',
-  taskState: '/api/readonly/task-state',
-  skillState: '/api/readonly/skill-state',
-  observeState: '/api/readonly/observe-state',
-  connectState: '/api/readonly/connect-state',
-  weeklyReportState: '/api/readonly/weekly-report-state',
-  fltLineage: '/api/readonly/flt-lineage',
-  weeklyHtmlLive: '/api/bridge/v1/workspace/weekly-html/live',
-  weeklyLiveStateSse: '/api/bridge/v1/reports/live-state',
-  updaterStatus: '/api/bridge/v1/system/update/status',
-  modelRoutePresets: '/api/bridge/v1/system/model-routes/presets',
-  personalEmbeddingHealth: '/api/personal/embedding-health',
-  personalSaveOnboarding: '/api/personal/onboarding-save',
-  personalFeishuHandshake: '/api/personal/feishu-handshake',
-  personalSelfCheck: '/api/personal/selfcheck',
-  personalOnboardingState: '/api/personal/onboarding-state',
-  personalResetCache: '/api/personal/reset-cache'
-});
+// Generated from host_commands_v1.json. build.rs rejects any projection drift.
+const hostSchema = {"schema":1,"window":"main","frame":"main","host":"127.0.0.1","port":"active_listener","navigation":["/index.html"],"ipc":["/index.html"],"unknown":"reject","commands":[{"key":"readonlyGet","name":"xuanwu_readonly_get","permission":"allow-xuanwu-readonly-get","args":{"route":"string","params":"object?"},"success":"route","failure":["reject","object.ok=false"],"handler":"xuanwu_readonly_get","effect":"route"},{"key":"keychainGet","name":"xuanwu_keychain_get","permission":"allow-xuanwu-keychain-get","args":{"service":"string","account":"string"},"success":"string","failure":["reject","empty_string"],"handler":"xuanwu_keychain_get","effect":"read"},{"key":"keychainSet","name":"xuanwu_keychain_set","permission":"allow-xuanwu-keychain-set","args":{"service":"string","account":"string","value":"string"},"success":"true","failure":["reject","false"],"handler":"xuanwu_keychain_set","effect":"write"},{"key":"keychainDelete","name":"xuanwu_keychain_delete","permission":"allow-xuanwu-keychain-delete","args":{"service":"string","account":"string"},"success":"true","failure":["reject","false"],"handler":"xuanwu_keychain_delete","effect":"write"},{"key":"exportFile","name":"xuanwu_export_file","permission":"allow-xuanwu-export-file","args":{"filename":"string","content":"string","mime":"string?"},"success":"object","failure":["reject","object.ok=false"],"handler":"xuanwu_export_file","effect":"write"},{"key":"subscribeLiveState","name":"xuanwu_live_state_subscribe","permission":"allow-xuanwu-live-state-subscribe","args":{"params":"object?"},"success":"object","failure":["reject","object.ok=false"],"handler":"xuanwu_live_state_subscribe","effect":"read"},{"key":"updaterCheck","name":"xuanwu_updater_check","permission":"allow-xuanwu-updater-check","args":{"payload":"object"},"success":"object","failure":["reject","object.ok=false"],"handler":"xuanwu_updater_check","effect":"read"},{"key":"updaterApplyFast","name":"xuanwu_updater_apply_fast","permission":"allow-xuanwu-updater-apply-fast","args":{"payload":"object"},"success":"object","failure":["reject","object.ok=false"],"handler":"xuanwu_updater_apply_fast","effect":"write"},{"key":"updaterRollback","name":"xuanwu_updater_rollback","permission":"allow-xuanwu-updater-rollback","args":{"payload":"object"},"success":"object","failure":["reject","object.ok=false"],"handler":"xuanwu_updater_rollback","effect":"write"},{"key":"memoryMdSaveUserEdit","name":"xuanwu_memory_md_save_user_edit","permission":"allow-xuanwu-memory-md-save-user-edit","args":{"payload":"object"},"success":"object","failure":["reject","object.ok=false"],"handler":"xuanwu_memory_md_save_user_edit","effect":"write"}],"routes":[{"key":"liveCursor","path":"/api/readonly/live-cursor","effect":"read","handler":"bridge_or_index"},{"key":"dialogueState","path":"/api/readonly/dialogue-state","effect":"read","handler":"bridge_or_index"},{"key":"memoryState","path":"/api/readonly/memory-state","effect":"read","handler":"bridge_or_index"},{"key":"taskState","path":"/api/readonly/task-state","effect":"read","handler":"bridge_or_index"},{"key":"skillState","path":"/api/readonly/skill-state","effect":"read","handler":"bridge_or_index"},{"key":"observeState","path":"/api/readonly/observe-state","effect":"read","handler":"bridge_or_index"},{"key":"connectState","path":"/api/readonly/connect-state","effect":"read","handler":"bridge_or_index"},{"key":"weeklyReportState","path":"/api/readonly/weekly-report-state","effect":"read","handler":"bridge_or_index"},{"key":"fltLineage","path":"/api/readonly/flt-lineage","effect":"read","handler":"bridge_or_index"},{"key":"weeklyHtmlLive","path":"/api/bridge/v1/workspace/weekly-html/live","effect":"read","handler":"bridge_or_index"},{"key":"weeklyLiveStateSse","path":"/api/bridge/v1/reports/live-state","effect":"read","handler":"bridge_or_index"},{"key":"updaterStatus","path":"/api/bridge/v1/system/update/status","effect":"read","handler":"native"},{"key":"modelRoutePresets","path":"/api/bridge/v1/system/model-routes/presets","effect":"read","handler":"bridge_or_index"},{"key":"personalEmbeddingHealth","path":"/api/personal/embedding-health","effect":"read","handler":"native"},{"key":"personalSaveOnboarding","path":"/api/personal/onboarding-save","effect":"write","handler":"native"},{"key":"personalFeishuHandshake","path":"/api/personal/feishu-handshake","effect":"control","handler":"native"},{"key":"personalSelfCheck","path":"/api/personal/selfcheck","effect":"control","handler":"native"},{"key":"personalOnboardingState","path":"/api/personal/onboarding-state","effect":"read","handler":"native"},{"key":"personalResetCache","path":"/api/personal/reset-cache","effect":"control","handler":"native","params":{"mode":"reset-keep-ledger"}}],"envelope":{"reject":"IPC rejected, invalid arguments, unknown command or route, or untrusted origin","object":"ok=true on success, ok=false on failure","route":"native returns a business object, bridge returns the original object or array; no fabricated response","failure":"ok=false and reason or cancelled for business failures","optional":"type? may be omitted","request":"transport.ok records delivery, data.ok records native business outcome"},"credentials":{"service":"ai.xuanwu.personal.credentials","accounts":["feishu_app_secret","model_api_key"]},"transport_origin":"http://127.0.0.1:<bound_port>","aliases":{"personalResetEnv":"personalResetCache"},"route_effect_table":{"READ_ROUTES":["liveCursor","dialogueState","memoryState","taskState","skillState","observeState","connectState","weeklyReportState","fltLineage","weeklyHtmlLive","weeklyLiveStateSse","updaterStatus","modelRoutePresets","personalEmbeddingHealth","personalOnboardingState"],"MUTATE_MAIN_WINDOW_ROUTES":["personalSaveOnboarding","personalFeishuHandshake","personalSelfCheck","personalResetCache"]}};
+export const HOST_ROUTE_TABLE = Object.freeze(Object.fromEntries(hostSchema.routes.map(row => [row.key, row.path])));
+export const TAURI_COMMAND_TABLE = Object.freeze(Object.fromEntries(hostSchema.commands.map(row => [row.key, row.name])));
+const desktopActions = new Set(hostSchema.route_effect_table.MUTATE_MAIN_WINDOW_ROUTES);
 
-// Tauri v2 command names reserved for the Stage-4 desktop shell (Rust side registers these handlers).
-export const TAURI_COMMAND_TABLE = Object.freeze({
-  readonlyGet: 'xuanwu_readonly_get',
-  keychainGet: 'xuanwu_keychain_get',
-  keychainSet: 'xuanwu_keychain_set',
-  keychainDelete: 'xuanwu_keychain_delete',
-  exportFile: 'xuanwu_export_file',
-  subscribeLiveState: 'xuanwu_live_state_subscribe',
-  updaterCheck: 'xuanwu_updater_check',
-  updaterApplyFast: 'xuanwu_updater_apply_fast',
-  updaterRollback: 'xuanwu_updater_rollback',
-  memoryMdSaveUserEdit: 'xuanwu_memory_md_save_user_edit'
-});
+function routeKey(name) {
+  return typeof name === 'string' && Object.hasOwn(hostSchema.aliases, name) ? hostSchema.aliases[name] : name;
+}
 
-const SECRET_LOCAL_PREFIX = 'xuanwu_v35_secret::';
+function validField(kind, value) {
+  if (value === undefined) return kind.endsWith('?');
+  if (kind.startsWith('string')) return typeof value === 'string';
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function verifyInvocation(command, args) {
+  const row = hostSchema.commands.find(c => c.name === command);
+  if (!row || Object.keys(args).some(key => !Object.hasOwn(row.args, key))) throw new Error('INVALID_HOST_COMMAND');
+  if (!Object.entries(row.args).every(([key, kind]) => validField(kind, args[key]))) throw new Error('INVALID_ARGS');
+  if (row.success === 'route' && !Object.values(HOST_ROUTE_TABLE).includes(args.route)) throw new Error('UNKNOWN_ROUTE');
+  return row;
+}
+
+function verifyReply(row, data) {
+  const checks = {
+    string: () => typeof data === 'string',
+    true: () => typeof data === 'boolean',
+    object: () => typeof data?.ok === 'boolean' && (data.ok === false || !Object.hasOwn(data, 'exit') || data.exit === 0),
+    route: () => Array.isArray(data) || Boolean(data && typeof data === 'object' && Object.keys(data).length)
+  };
+  if (!checks[row.success]?.()) throw new Error('INVALID_HOST_RESPONSE');
+  return data;
+}
+
+function activeDocument() {
+  const info = window.__XUANWU_PAGE__;
+  if (window.top !== window || !info || typeof info.id !== 'string' || !info.id || window.location.href !== info.href
+      || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/index\.html$/.test(info.href)) throw new Error('UNTRUSTED_ASSET_ORIGIN');
+  return info;
+}
+
+async function currentDocument() {
+  if (window.__XUANWU_PAGE__) return activeDocument();
+  await new Promise((resolve, reject) => {
+    const timeout = window.setTimeout(() => reject(new Error('HOST_DOCUMENT_UNAVAILABLE')), 5000);
+    window.addEventListener('xuanwu-page-ready', () => {
+      window.clearTimeout(timeout);
+      resolve();
+    }, { once: true });
+  });
+  return activeDocument();
+}
+
 const stats = { requests: 0, okResponses: 0, offlineFallbacks: 0, blockedForbidden: 0, exports: 0, streamsOpened: 0 };
 
 function buildQuery(params) {
@@ -80,7 +96,11 @@ function isForbiddenTarget(url) {
 }
 
 function resolveRoutePath(routeName) {
-  return HOST_ROUTE_TABLE[routeName] || null;
+  return lookupRegisteredRoute(routeKey(routeName));
+}
+
+function lookupRegisteredRoute(routeName) {
+  return typeof routeName === 'string' && Object.hasOwn(HOST_ROUTE_TABLE, routeName) ? HOST_ROUTE_TABLE[routeName] : null;
 }
 
 function offlineResult(routeName, reason) {
@@ -105,23 +125,151 @@ function blobDownload(filename, content, mime) {
   }
 }
 
-function localSecretStore() {
-  return {
-    capability: 'LOCAL_STORAGE_OPT_IN',
-    async get(account) {
-      try { return localStorage.getItem(SECRET_LOCAL_PREFIX + account) || ''; } catch { return ''; }
-    },
-    async set(account, value) {
-      try { localStorage.setItem(SECRET_LOCAL_PREFIX + account, String(value || '')); return true; } catch { return false; }
-    },
-    async remove(account) {
-      try { localStorage.removeItem(SECRET_LOCAL_PREFIX + account); return true; } catch { return false; }
-    }
-  };
+const desktopSecretsOnly = Object.freeze({
+  capability: 'KEYCHAIN_DESKTOP_ONLY',
+  async get() { throw new Error('KEYCHAIN_DESKTOP_ONLY'); },
+  async set() { return false; },
+  async remove() { return false; }
+});
+
+function previewPath(routeName) {
+  return desktopActions.has(routeKey(routeName)) ? null : resolveRoutePath(routeName);
 }
 
-function tauriInvoke(cmd, args) {
-  return window.__TAURI_INTERNALS__.invoke(cmd, args || {});
+function rejectedBusiness(data) {
+  const reasons = [data.reason, data.error, data.message, data.status];
+  return reasons.some(value => typeof value === 'string' && value.trim()) || data.cancelled === true
+    || Boolean(data.steps && Object.values(data.steps).some(step => step?.ok === false)) || data.marker_ok === false;
+}
+
+function nativeOutcome(name, data) {
+  if (typeof data.ok !== 'boolean') return false;
+  if (!data.ok) return rejectedBusiness(data);
+  if (data.reason || data.error || data.cancelled) return false;
+  if (name === 'personalSelfCheck') return validSelfCheck(data);
+  return true;
+}
+
+function validSelfCheck(data) {
+  const keys = ['1_paths_and_single_instance', '2_embedding_768d', '3_primary_model', '4_feishu_handshake'];
+  return data.marker_ok === true && keys.every(key => data.steps?.[key]?.ok === true);
+}
+
+function validRouteData(row, data) {
+  if (!row || !data || typeof data !== 'object') return false;
+  if (Array.isArray(data)) return row.handler === 'bridge_or_index';
+  if (!Object.keys(data).length || (Object.hasOwn(data, 'exit') && data.exit !== 0)) return false;
+  if (row.handler === 'native') return nativeOutcome(row.key, data);
+  return !Object.hasOwn(data, 'ok') || typeof data.ok === 'boolean';
+}
+
+function desktopResult(routeName, data) {
+  const row = hostSchema.routes.find(item => item.key === routeKey(routeName));
+  if (data?.ok === false && ['UNKNOWN_ROUTE', 'READONLY_UNAVAILABLE', 'INVALID_RESET_MODE',
+      'INVALID_HOST_RESPONSE'].includes(data.reason)) return offlineResult(routeName, data.reason);
+  if (!validRouteData(row, data)) return offlineResult(routeName, 'INVALID_HOST_RESPONSE');
+  return { ok: true, offline: false, route: routeName, data };
+}
+
+function outcomeConfirmed(response) {
+  return response?.ok === true && response.data != null
+    && (!Object.hasOwn(response.data, 'ok') || response.data.ok === true);
+}
+
+const EXPORT_RECEIPT_DISPOSITION_TABLE = Object.freeze({
+  invalid: Object.freeze({ ok: false, cancelled: false, reason: 'INVALID_HOST_RECEIPT' }),
+  cancelled: Object.freeze({ ok: false, cancelled: true, reason: 'EXPORT_CANCELLED' }),
+  incomplete: Object.freeze({ ok: false, cancelled: false, reason: 'EXPORT_INCOMPLETE' })
+});
+
+function validExportReceipt(data) {
+  return !Array.isArray(data) && Object.hasOwn(data, 'ok') && typeof data.ok === 'boolean';
+}
+
+function savedExport(data) {
+  const complete = Number.isSafeInteger(data.bytes) && data.bytes >= 0
+    && typeof data.path === 'string' && data.path.trim() && !data.cancelled
+    && !Object.hasOwn(data, 'reason') && !Object.hasOwn(data, 'error')
+    && (!Object.hasOwn(data, 'exit') || data.exit === 0);
+  return complete ? data : EXPORT_RECEIPT_DISPOSITION_TABLE.incomplete;
+}
+
+function exportReceipt(data) {
+  const outcomes = EXPORT_RECEIPT_DISPOSITION_TABLE;
+  if (!data || typeof data !== 'object') return outcomes.invalid;
+  if (!validExportReceipt(data)) return outcomes.invalid;
+  if (data.ok) return savedExport(data);
+  return failedExport(data);
+}
+
+function failedExport(data) {
+  return data.cancelled === true ? EXPORT_RECEIPT_DISPOSITION_TABLE.cancelled : rejectedExport(data.reason);
+}
+
+function rejectedExport(reason) {
+  const known = ['EXPORT_FAILED', 'EXPORT_WRITE_FAILED', 'WRITE_FAILED', 'READONLY_UNAVAILABLE',
+    'INVALID_ARGS', 'INVALID_HOST_COMMAND', 'HOST_ACL_DENIED'];
+  return { ok: false, cancelled: false, reason: known.includes(reason) ? reason : safeHostError(reason) };
+}
+
+function updaterFailure(error) {
+  const reason = String(error?.message || error);
+  if (/not allowed by ACL|HOST_ACL_DENIED/i.test(reason)) return 'HOST_ACL_DENIED';
+  if (/UPDATER_(?:LAUNCH|BAD_OUTPUT|EXIT|RUNTIME|IO)/.test(reason)) return 'UPDATER_CLI_FAILED';
+  return localUpdateFailure(reason);
+}
+
+function localUpdateFailure(reason) {
+  const code = reason.match(/POINTER_UNREADABLE|POINTER_SNAPSHOT_FAILED|UNSAFE_RELEASE_TARGET|RELEASE_UNREADABLE|RECOVERY_HEARTBEAT_TIMEOUT|DAEMON_OWNER_UNKNOWN|DAEMON_STATE_UNKNOWN|DAEMON_EXIT_UNCONFIRMED/);
+  return code?.[0] || 'HOST_INVOKE_FAILED';
+}
+
+function confirmedSwitch(action, data, payload) {
+  if (data.reload_required !== true) return false;
+  if (['reason', 'error', 'recovery'].some(key => Object.hasOwn(data, key))) return false;
+  const status = action === 'applyFast' ? 'ACTIVATED' : 'ROLLED_BACK';
+  if (data.status !== status || typeof data.active_tag !== 'string' || !data.active_tag.trim()) return false;
+  return action !== 'applyFast' || data.active_tag === payload.tag;
+}
+
+function consistentUpdate(action, data, payload) {
+  if (data.ok !== true || (Object.hasOwn(data, 'exit') && data.exit !== 0)) return false;
+  if (['reason', 'error', 'recovery'].some(key => Object.hasOwn(data, key))) return false;
+  return action === 'check' || confirmedSwitch(action, data, payload);
+}
+
+function checkedUpdate(action, data, payload) {
+  if (data.ok === false || consistentUpdate(action, data, payload)) return data;
+  return { ok: false, reason: invalidUpdateReason(action) };
+}
+
+function invalidUpdateReason(action) {
+  return action === 'check' ? 'UPDATER_BAD_OUTPUT' : 'SWITCH_UNCONFIRMED';
+}
+
+function updaterReceipt(action, data, payload) {
+  if (typeof data?.ok !== 'boolean') return { ok: false, action, reason: 'UPDATER_BAD_OUTPUT' };
+  return { ok: true, readonly: false, action, data: checkedUpdate(action, data, payload) };
+}
+
+function safeHostError(error) {
+  const reason = String(error?.message || error);
+  if (/not allowed by ACL|HOST_ACL_DENIED/i.test(reason)) return 'HOST_ACL_DENIED';
+  const known = reason.match(/READONLY_UNAVAILABLE|UNKNOWN_ROUTE|INVALID_RESET_MODE|INVALID_HOST_RESPONSE|HOST_DOCUMENT_UNAVAILABLE|STALE_HOST_REPLY|UNTRUSTED_ASSET_ORIGIN/);
+  if (known) return known[0];
+  return 'HOST_INVOKE_FAILED';
+}
+
+async function tauriInvoke(cmd, args) {
+  const rule = verifyInvocation(cmd, args || {});
+  const page = await currentDocument();
+  const data = await window.__TAURI_INTERNALS__.invoke(cmd, args || {}, { headers: { 'x-xuanwu-page': page.id } });
+  return acceptCurrentReply(page, rule, data);
+}
+
+function acceptCurrentReply(page, rule, data) {
+  if (activeDocument() !== page) throw new Error('STALE_HOST_REPLY');
+  return verifyReply(rule, data);
 }
 
 // =========================================================================
@@ -134,7 +282,7 @@ const HOST_ADAPTER_TABLE = Object.freeze({
       const path = resolveRoutePath(routeName);
       if (!path) return offlineResult(routeName, 'UNKNOWN_ROUTE');
       const data = await tauriInvoke(TAURI_COMMAND_TABLE.readonlyGet, { route: path, params: params || {} });
-      return { ok: true, offline: false, route: routeName, data };
+      return desktopResult(routeName, data);
     },
     openStream() {
       return null; // Desktop shell pushes `slot_patch` through Tauri events (xuanwu_live_state_subscribe).
@@ -146,23 +294,26 @@ const HOST_ADAPTER_TABLE = Object.freeze({
       remove: (account) => tauriInvoke(TAURI_COMMAND_TABLE.keychainDelete, { service: 'ai.xuanwu.personal.credentials', account })
     },
     async exportFile(filename, content, mime) {
-      await tauriInvoke(TAURI_COMMAND_TABLE.exportFile, { filename, content, mime });
-      return { ok: true, channel: 'TAURI_SAVE_DIALOG', filename, bytes: String(content).length };
+      try {
+        return exportReceipt(await tauriInvoke(TAURI_COMMAND_TABLE.exportFile, { filename, content, mime }));
+      } catch (error) {
+        return rejectedExport(error?.message || error);
+      }
     }
   },
   [HOST_MODES.HTTP_LOOPBACK_BRIDGE]: {
     label: 'HTTP Loopback Bridge (:8765 same-origin, GET only)',
     async request(routeName, params) {
-      const path = resolveRoutePath(routeName);
+      const path = previewPath(routeName);
       if (!path) return offlineResult(routeName, 'UNKNOWN_ROUTE');
       const url = `.${path}${buildQuery(params)}`;
       const resp = await fetch(url, { method: 'GET', cache: 'no-store' });
       if (!resp.ok) return offlineResult(routeName, `HTTP_${resp.status}`);
       const data = await resp.json();
-      return { ok: true, offline: false, route: routeName, data };
+      return desktopResult(routeName, data);
     },
     openStream(routeName, params, handlers) {
-      const path = resolveRoutePath(routeName);
+      const path = previewPath(routeName);
       if (!path || typeof EventSource !== 'function') return null;
       const es = new EventSource(`.${path}${buildQuery(params)}`);
       Object.entries(handlers || {}).forEach(([evName, fn]) => {
@@ -174,7 +325,7 @@ const HOST_ADAPTER_TABLE = Object.freeze({
       });
       return es;
     },
-    secrets: localSecretStore(),
+    secrets: desktopSecretsOnly,
     async exportFile(filename, content, mime) {
       return blobDownload(filename, content, mime);
     }
@@ -187,7 +338,7 @@ const HOST_ADAPTER_TABLE = Object.freeze({
     openStream() {
       return null;
     },
-    secrets: localSecretStore(),
+    secrets: desktopSecretsOnly,
     async exportFile(filename, content, mime) {
       return blobDownload(filename, content, mime);
     }
@@ -221,10 +372,10 @@ export const XuanwuHostTransport = {
     }
     try {
       const res = await currentAdapter().request(routeName, params);
-      stats.okResponses += res.ok ? 1 : 0;
+      stats.okResponses += outcomeConfirmed(res) ? 1 : 0;
       return res;
     } catch (err) {
-      return offlineResult(routeName, `TRANSPORT_ERROR:${String(err && err.message || err).slice(0, 80)}`);
+      return offlineResult(routeName, `TRANSPORT_ERROR:${safeHostError(err)}`);
     }
   },
 
@@ -254,16 +405,16 @@ export const XuanwuHostTransport = {
       applyFast: TAURI_COMMAND_TABLE.updaterApplyFast,
       rollback: TAURI_COMMAND_TABLE.updaterRollback
     };
-    const cmd = cmdMap[action];
+    const cmd = typeof action === 'string' && Object.hasOwn(cmdMap, action) && cmdMap[action];
     if (!cmd) return { ok: false, readonly: true, reason: 'UNKNOWN_UPDATER_ACTION', action };
     if (detectHostMode() !== HOST_MODES.TAURI_IPC) {
       return { ok: false, readonly: true, reason: 'READONLY_PREVIEW_MODE', action, message: '只读预览态 · 升级/回滚由桌面壳或 AGY 执行' };
     }
     try {
       const data = await tauriInvoke(cmd, { payload });
-      return { ok: true, readonly: false, action, data };
+      return updaterReceipt(action, data, payload);
     } catch (err) {
-      return { ok: false, readonly: false, action, reason: `TAURI_INVOKE_ERROR:${String(err && err.message || err).slice(0, 80)}` };
+      return { ok: false, readonly: false, action, reason: updaterFailure(err) };
     }
   },
 
@@ -275,7 +426,7 @@ export const XuanwuHostTransport = {
       const data = await tauriInvoke(TAURI_COMMAND_TABLE.memoryMdSaveUserEdit, { payload: { scope, entries } });
       return (data && typeof data === 'object') ? data : { ok: false, reason: 'INVALID_HOST_RESPONSE' };
     } catch (err) {
-      return { ok: false, reason: `TAURI_INVOKE_ERROR:${String(err && err.message || err).slice(0, 80)}` };
+      return { ok: false, reason: `TAURI_INVOKE_ERROR:${safeHostError(err)}` };
     }
   },
 
@@ -285,9 +436,9 @@ export const XuanwuHostTransport = {
     }
     try {
       const ok = await tauriInvoke(TAURI_COMMAND_TABLE.keychainSet, { service, account, value });
-      return { ok: Boolean(ok), capability: 'TAURI_KEYCHAIN' };
+      return { ok: ok === true, capability: 'TAURI_KEYCHAIN' };
     } catch (err) {
-      return { ok: false, reason: `KEYCHAIN_ERROR:${String(err && err.message || err).slice(0, 80)}` };
+      return { ok: false, reason: 'KEYCHAIN_ERROR' };
     }
   },
 

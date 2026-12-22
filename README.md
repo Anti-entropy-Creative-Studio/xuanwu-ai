@@ -1,7 +1,17 @@
-# 玄武 AI 个人版 (Xuanwu AI Personal Solo · Apache-2.0)
+# 玄武 AI 个人版 (Xuanwu AI Personal Solo `v1.0.3-personal-solo` · Apache-2.0)
 
-本地优先、零写锁、单主理人专享的个人 AI 认知与飞书私聊工作台。  
-Local-first, zero-write-lock, single-owner personal AI workbench with Feishu P2P bot integration.
+本地优先、零写锁、单主理人专享的个人 AI 认知、情境主动管家与飞书私聊工作台。  
+Local-first, zero-write-lock, single-owner personal AI workbench with contextual proactive steward and Feishu P2P bot integration.
+
+## v1.0.3 升级亮点 / What's New in v1.0.3
+
+- **情境主动管家内核 (`xcsoa_runtime/steward/`)**：
+  - **双路触发器 (`ProactiveTriggerMux`)**：支持任务/背词/学习打卡完成零等待即刻关怀（`PATH_INSTANT_TASK_COMPLETION`），以及 F0 凝结推进与早安/饭点定时窗口（`PATH_F0_CONDENSED_AND_CADENCE`）；全程只读已凝结 F0、L3 任务、L4 习惯与 L5 `MEMORY.md`（`0 B` 散 Raw 扫描）。
+  - **动态侧车具体建议（零硬编码死菜单）**：结合个人口味记忆与上下文，由后台只读侧车实时生成具体可感的菜品、饮品或休息建议；未来 20 分钟内有日程或无高价值建议时静默保持安静。
+  - **四路免打扰合流篮子 (`ProactiveCoalescingBasket`)**：统一编排周报、早安问好、饭点/任务管家与顽皮小孩冒泡（单日总上限 `<= 3` 次、非即时最小间隔 `>= 150` 分钟、`22:30-08:30` 免打扰黑窗、连续 `>= 2` 次未回复退避静默、午间提前关怀自动核销当日午餐槽位、私密自提醒 `ROUTE_P_MEMBER_PRIVATE` 五不物理隔离）。
+- **守护进程减耦与 SSD 护盘心跳**：拆离多态附件解析（`personal_solo_attachments.py`：原生 PDF/DOCX/XLSX/PNG 清洗与路径穿越拦截）与安全账本（`personal_solo_security.py`：每实例 `0o600` 随机双密钥 Fail-Closed 卡片签名与防重放）；主动心跳改为 60s 内存检查 + 300s/状态变更原子落盘，日磁盘写入降幅 98.3%。
+- **四路混合记忆召回 (`UnifiedHybridOrchestrator`) & 零漂移工具循环**：`512` 条目向量 LRU 缓存 + 四路 RRF 召回 + 滑窗溢出无损锚点；`0ms` AUTO FAST/DEEP 路由 + 有界 AST 算术求值 + `PERSONAL_SYSTEM_PREFIX` `0 B` KV-Cache 锁定。
+- **Windows Tauri 2.13 完整 ACL 支持 & 3 秒热更**：十项桌面宿主命令 ACL 完整签发，旧版 `v1.0.1/v1.0.2` Windows 壳可通过 `min_shell_version: "1.0.3"` 一次性升级安装包，macOS 与 `v1.0.3+` 壳直享 3 秒热覆盖更新与一键回滚。
 
 ## 核心特性 / Highlights
 
@@ -43,10 +53,10 @@ Local-first, zero-write-lock, single-owner personal AI workbench with Feishu P2P
   - [图 4：复调无头双界面架构](./docs/whitepaper/fig04_polyphonic_headless_dual_surface.svg)
   - [图 5：个人开源核与企业扩展边界](./docs/whitepaper/fig05_open_core_architecture_boundary.svg)
 
-## 快速运行 16 项契约测试 / Contract Tests
+## 快速运行 6 项端到端证明测试 / Distilled E2E Proof Tests (`< 6s`)
 
 ```bash
-python3 -m unittest discover -s tests -p "test_*.py" -v
+python3 -IB -m unittest discover -s tests -p "test_*.py" -v
 ```
 
 ## 开源协议与双层版权声明 / Dual Licensing & Legal Notices

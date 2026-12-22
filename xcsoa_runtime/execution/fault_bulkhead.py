@@ -297,6 +297,15 @@ def _append_stderr_chunk(state: _PipeDrainState, chunk: bytes, now_mono: float) 
             del state.stderr_buf[:excess]
 
 
+_HANDLED_FAULT_RING: list[tuple[str, str]] = []
+
+
+def _record_bulkhead_fault(site: str, exc: BaseException) -> None:
+    _HANDLED_FAULT_RING.append((site, f"{type(exc).__name__}:{exc}"[:120]))
+    if len(_HANDLED_FAULT_RING) > 64:
+        del _HANDLED_FAULT_RING[:-64]
+
+
 def _drain_stdout_loop(stream: Any, state: _PipeDrainState) -> None:
     try:
         while True:
@@ -305,8 +314,8 @@ def _drain_stdout_loop(stream: Any, state: _PipeDrainState) -> None:
                 break
             if not _append_stdout_chunk(state, chunk, time.monotonic()):
                 break
-    except Exception:
-        pass
+    except (OSError, ValueError) as exc:
+        _record_bulkhead_fault("drain_stdout", exc)
     finally:
         state.wake.set()
 
@@ -318,8 +327,44 @@ def _drain_stderr_loop(stream: Any, state: _PipeDrainState) -> None:
             if not chunk:
                 break
             _append_stderr_chunk(state, chunk, time.monotonic())
-    except Exception:
-        pass
+    except (OSError, ValueError) as exc:
+        _record_bulkhead_fault("drain_stderr", exc)
+
+
+def _spool_bulkhead_emergency_fault(
+    proc: subprocess.Popen[Any],
+    journal_root: str | Path | None,
+    exc: BaseException,
+) -> None:
+    root = Path(journal_root) if journal_root is not None else Path.cwd()
+    spool_path = root / "locks" / "emergency_fault_spool.jsonl"
+    detail = f"{type(exc).__name__}:{exc}"
+    try:
+        from xcsoa_runtime.execution.sharded_lineage_index import _append_emergency_spool
+
+        _append_emergency_spool(spool_path, getattr(proc, "pid", None), detail)
+    except ImportError:
+        spool_path.parent.mkdir(parents=True, exist_ok=True)
+        raw = (json.dumps({"pgid": getattr(proc, "pid", None), "receipt_error": detail}, ensure_ascii=False) + "\n").encode("utf-8")
+        fd = os.open(str(spool_path), os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
+        try:
+            os.write(fd, raw)
+        finally:
+            os.close(fd)
+
+
+def _reap_process_group_unconditionally(
+    proc: subprocess.Popen[Any],
+    *,
+    job_handle: Any = None,
+    wait_timeout: float = 3.0,
+) -> bool:
+    """Unconditionally kill and reap child process group inside outer finally (AST <= 2)."""
+    if proc.poll() is not None:
+        close_windows_job_object(job_handle)
+        return False
+    terminate_process_tree(proc, job_handle=job_handle, wait_timeout=wait_timeout)
+    return True
 
 
 def _write_stdin_and_close(stream: Any, input_bytes: bytes | None) -> None:
@@ -329,13 +374,13 @@ def _write_stdin_and_close(stream: Any, input_bytes: bytes | None) -> None:
         if input_bytes:
             stream.write(input_bytes)
             stream.flush()
-    except Exception:
-        pass
+    except (OSError, ValueError, BrokenPipeError) as exc:
+        _record_bulkhead_fault("write_stdin", exc)
     finally:
         try:
             stream.close()
-        except Exception:
-            pass
+        except (OSError, ValueError) as exc:
+            _record_bulkhead_fault("close_stdin", exc)
 
 
 def _evaluate_watchdog_reason(
@@ -381,8 +426,8 @@ def _safe_close_streams(proc: subprocess.Popen) -> None:
         if stream is not None:
             try:
                 stream.close()
-            except Exception:
-                pass
+            except (OSError, ValueError) as exc:
+                _record_bulkhead_fault("close_stream", exc)
 
 
 def _invoke_pre_kill_receipt(
@@ -674,7 +719,12 @@ class SubprocessBulkheadRunner:
             )
             _update_breaker(self.circuit_breaker, plugin_id, result.ok)
             return result
+        except OSError as exc:
+            _spool_bulkhead_emergency_fault(proc, journal_root, exc)
+            raise
         finally:
+            _reap_process_group_unconditionally(proc, job_handle=job_handle)
+            _safe_close_streams(proc)
             self.pool.untrack_process(proc)
 
     def run_async(

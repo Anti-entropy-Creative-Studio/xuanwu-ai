@@ -1,0 +1,336 @@
+{
+  "schema": 1,
+  "window": "main",
+  "frame": "main",
+  "host": "127.0.0.1",
+  "port": "active_listener",
+  "navigation": [
+    "/index.html"
+  ],
+  "ipc": [
+    "/index.html"
+  ],
+  "unknown": "reject",
+  "commands": [
+    {
+      "key": "readonlyGet",
+      "name": "xuanwu_readonly_get",
+      "permission": "allow-xuanwu-readonly-get",
+      "args": {
+        "route": "string",
+        "params": "object?"
+      },
+      "success": "route",
+      "failure": [
+        "reject",
+        "object.ok=false"
+      ],
+      "handler": "xuanwu_readonly_get",
+      "effect": "route"
+    },
+    {
+      "key": "keychainGet",
+      "name": "xuanwu_keychain_get",
+      "permission": "allow-xuanwu-keychain-get",
+      "args": {
+        "service": "string",
+        "account": "string"
+      },
+      "success": "string",
+      "failure": [
+        "reject",
+        "empty_string"
+      ],
+      "handler": "xuanwu_keychain_get",
+      "effect": "read"
+    },
+    {
+      "key": "keychainSet",
+      "name": "xuanwu_keychain_set",
+      "permission": "allow-xuanwu-keychain-set",
+      "args": {
+        "service": "string",
+        "account": "string",
+        "value": "string"
+      },
+      "success": "true",
+      "failure": [
+        "reject",
+        "false"
+      ],
+      "handler": "xuanwu_keychain_set",
+      "effect": "write"
+    },
+    {
+      "key": "keychainDelete",
+      "name": "xuanwu_keychain_delete",
+      "permission": "allow-xuanwu-keychain-delete",
+      "args": {
+        "service": "string",
+        "account": "string"
+      },
+      "success": "true",
+      "failure": [
+        "reject",
+        "false"
+      ],
+      "handler": "xuanwu_keychain_delete",
+      "effect": "write"
+    },
+    {
+      "key": "exportFile",
+      "name": "xuanwu_export_file",
+      "permission": "allow-xuanwu-export-file",
+      "args": {
+        "filename": "string",
+        "content": "string",
+        "mime": "string?"
+      },
+      "success": "object",
+      "failure": [
+        "reject",
+        "object.ok=false"
+      ],
+      "handler": "xuanwu_export_file",
+      "effect": "write"
+    },
+    {
+      "key": "subscribeLiveState",
+      "name": "xuanwu_live_state_subscribe",
+      "permission": "allow-xuanwu-live-state-subscribe",
+      "args": {
+        "params": "object?"
+      },
+      "success": "object",
+      "failure": [
+        "reject",
+        "object.ok=false"
+      ],
+      "handler": "xuanwu_live_state_subscribe",
+      "effect": "read"
+    },
+    {
+      "key": "updaterCheck",
+      "name": "xuanwu_updater_check",
+      "permission": "allow-xuanwu-updater-check",
+      "args": {
+        "payload": "object"
+      },
+      "success": "object",
+      "failure": [
+        "reject",
+        "object.ok=false"
+      ],
+      "handler": "xuanwu_updater_check",
+      "effect": "read"
+    },
+    {
+      "key": "updaterApplyFast",
+      "name": "xuanwu_updater_apply_fast",
+      "permission": "allow-xuanwu-updater-apply-fast",
+      "args": {
+        "payload": "object"
+      },
+      "success": "object",
+      "failure": [
+        "reject",
+        "object.ok=false"
+      ],
+      "handler": "xuanwu_updater_apply_fast",
+      "effect": "write"
+    },
+    {
+      "key": "updaterRollback",
+      "name": "xuanwu_updater_rollback",
+      "permission": "allow-xuanwu-updater-rollback",
+      "args": {
+        "payload": "object"
+      },
+      "success": "object",
+      "failure": [
+        "reject",
+        "object.ok=false"
+      ],
+      "handler": "xuanwu_updater_rollback",
+      "effect": "write"
+    },
+    {
+      "key": "memoryMdSaveUserEdit",
+      "name": "xuanwu_memory_md_save_user_edit",
+      "permission": "allow-xuanwu-memory-md-save-user-edit",
+      "args": {
+        "payload": "object"
+      },
+      "success": "object",
+      "failure": [
+        "reject",
+        "object.ok=false"
+      ],
+      "handler": "xuanwu_memory_md_save_user_edit",
+      "effect": "write"
+    }
+  ],
+  "routes": [
+    {
+      "key": "liveCursor",
+      "path": "/api/readonly/live-cursor",
+      "effect": "read",
+      "handler": "bridge_or_index"
+    },
+    {
+      "key": "dialogueState",
+      "path": "/api/readonly/dialogue-state",
+      "effect": "read",
+      "handler": "bridge_or_index"
+    },
+    {
+      "key": "memoryState",
+      "path": "/api/readonly/memory-state",
+      "effect": "read",
+      "handler": "bridge_or_index"
+    },
+    {
+      "key": "taskState",
+      "path": "/api/readonly/task-state",
+      "effect": "read",
+      "handler": "bridge_or_index"
+    },
+    {
+      "key": "skillState",
+      "path": "/api/readonly/skill-state",
+      "effect": "read",
+      "handler": "bridge_or_index"
+    },
+    {
+      "key": "observeState",
+      "path": "/api/readonly/observe-state",
+      "effect": "read",
+      "handler": "bridge_or_index"
+    },
+    {
+      "key": "connectState",
+      "path": "/api/readonly/connect-state",
+      "effect": "read",
+      "handler": "bridge_or_index"
+    },
+    {
+      "key": "weeklyReportState",
+      "path": "/api/readonly/weekly-report-state",
+      "effect": "read",
+      "handler": "bridge_or_index"
+    },
+    {
+      "key": "fltLineage",
+      "path": "/api/readonly/flt-lineage",
+      "effect": "read",
+      "handler": "bridge_or_index"
+    },
+    {
+      "key": "weeklyHtmlLive",
+      "path": "/api/bridge/v1/workspace/weekly-html/live",
+      "effect": "read",
+      "handler": "bridge_or_index"
+    },
+    {
+      "key": "weeklyLiveStateSse",
+      "path": "/api/bridge/v1/reports/live-state",
+      "effect": "read",
+      "handler": "bridge_or_index"
+    },
+    {
+      "key": "updaterStatus",
+      "path": "/api/bridge/v1/system/update/status",
+      "effect": "read",
+      "handler": "native"
+    },
+    {
+      "key": "modelRoutePresets",
+      "path": "/api/bridge/v1/system/model-routes/presets",
+      "effect": "read",
+      "handler": "bridge_or_index"
+    },
+    {
+      "key": "personalEmbeddingHealth",
+      "path": "/api/personal/embedding-health",
+      "effect": "read",
+      "handler": "native"
+    },
+    {
+      "key": "personalSaveOnboarding",
+      "path": "/api/personal/onboarding-save",
+      "effect": "write",
+      "handler": "native"
+    },
+    {
+      "key": "personalFeishuHandshake",
+      "path": "/api/personal/feishu-handshake",
+      "effect": "control",
+      "handler": "native"
+    },
+    {
+      "key": "personalSelfCheck",
+      "path": "/api/personal/selfcheck",
+      "effect": "control",
+      "handler": "native"
+    },
+    {
+      "key": "personalOnboardingState",
+      "path": "/api/personal/onboarding-state",
+      "effect": "read",
+      "handler": "native"
+    },
+    {
+      "key": "personalResetCache",
+      "path": "/api/personal/reset-cache",
+      "effect": "control",
+      "handler": "native",
+      "params": {
+        "mode": "reset-keep-ledger"
+      }
+    }
+  ],
+  "envelope": {
+    "reject": "IPC rejected, invalid arguments, unknown command or route, or untrusted origin",
+    "object": "ok=true on success, ok=false on failure",
+    "route": "native returns a business object, bridge returns the original object or array; no fabricated response",
+    "failure": "ok=false and reason or cancelled for business failures",
+    "optional": "type? may be omitted",
+    "request": "transport.ok records delivery, data.ok records native business outcome"
+  },
+  "credentials": {
+    "service": "ai.xuanwu.personal.credentials",
+    "accounts": [
+      "feishu_app_secret",
+      "model_api_key"
+    ]
+  },
+  "transport_origin": "http://127.0.0.1:<bound_port>",
+  "aliases": {
+    "personalResetEnv": "personalResetCache"
+  },
+  "route_effect_table": {
+    "READ_ROUTES": [
+      "liveCursor",
+      "dialogueState",
+      "memoryState",
+      "taskState",
+      "skillState",
+      "observeState",
+      "connectState",
+      "weeklyReportState",
+      "fltLineage",
+      "weeklyHtmlLive",
+      "weeklyLiveStateSse",
+      "updaterStatus",
+      "modelRoutePresets",
+      "personalEmbeddingHealth",
+      "personalOnboardingState"
+    ],
+    "MUTATE_MAIN_WINDOW_ROUTES": [
+      "personalSaveOnboarding",
+      "personalFeishuHandshake",
+      "personalSelfCheck",
+      "personalResetCache"
+    ]
+  }
+}

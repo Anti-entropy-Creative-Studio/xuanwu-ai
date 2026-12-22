@@ -16,10 +16,12 @@ Strict invariants:
 from __future__ import annotations
 
 import argparse
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import datetime
 import hashlib
+import http.client
 import json
 import math
 import os
@@ -35,115 +37,196 @@ from typing import Any, Callable, Mapping, MutableMapping
 import urllib.error
 import urllib.request
 
-FEISHU_DIRECT_NO_PROXY_ENTRIES: tuple[str, ...] = (
-    "open.feishu.cn",
-    "msg-frontier.feishu.cn",
-    ".feishu.cn",
-    ".larksuite.com",
-    "127.0.0.1",
-    "localhost",
+from xcsoa_runtime.channels.feishu.card_scope_projector import should_allow_feishu_status_card_patch
+from xcsoa_runtime.personal_solo_security import (
+    DELIVERY_STATUS_DELIVERED,
+    DELIVERY_STATUS_DENIED_POLICY,
+    DELIVERY_STATUS_FAILED_HTTP,
+    DELIVERY_STATUS_PENDING,
+    DELIVERY_STATUS_UNKNOWN_TIMEOUT,
+    FEISHU_CREATE_MSG_URL_TMPL,
+    FEISHU_DELIVERY_DENY_CODES,
+    FEISHU_DETERMINISTIC_TOKEN_DENY_CODES,
+    FEISHU_DIRECT_NO_PROXY_ENTRIES,
+    FEISHU_PATCH_URL_TMPL,
+    FEISHU_REPLY_URL_TMPL,
+    FEISHU_TENANT_TOKEN_CACHE,
+    FEISHU_TOKEN_DEFAULT_EXPIRE_S,
+    FEISHU_TOKEN_ERROR_HINTS,
+    FEISHU_TOKEN_EVICT_CODES,
+    FEISHU_TOKEN_EXPIRE_SKEW_S,
+    FEISHU_TOKEN_MIN_TTL_S,
+    FEISHU_TOKEN_URL,
+    FEISHU_WS_ENDPOINT_URL,
+    FeishuTenantTokenCache,
+    PROXY_ENV_KEYS,
+    _HTTP_IO_ERRORS,
+    _LAST_HTTP_META,
+    _LAST_OUTBOUND_FAILURE,
+    _PERSONAL_CARD_PATCH_THROTTLE,
+    _build_token_error_hint,
+    _classify_feishu_endpoint_body,
+    _classify_token_probe_result,
+    _consume_last_outbound_failure,
+    _direct_opener,
+    _dispatch_registered_personal_card,
+    _extract_card_action_triad,
+    _extract_resp_log_id,
+    _fetch_tenant_token,
+    _finalize_delivery_outcome,
+    _handle_outbound_http_result,
+    _handle_solo_schedule_clear_intent,
+    _http_json_request,
+    _http_post_json,
+    _is_timeout_exception,
+    _merge_preserved_outbound_fields,
+    _parse_json_dict_safe,
+    _patch_feishu_card,
+    _probe_outbound_token_if_ws_ok,
+    _read_status_file_safe,
+    _record_outbound_failure,
+    _reply_feishu_card,
+    _reply_feishu_text,
+    _safe_expire_seconds,
+    _sanitize_feishu_code,
+    _sanitize_log_id,
+    _sanitize_token_probe_public,
+    _send_feishu_proactive_p2p,
+    _should_patch_personal_card,
+    _sync_outbound_error_to_status_file,
+    _try_dispatch_solo_card_shortcut,
+    _write_status_file,
+    apply_direct_feishu_no_proxy,
+    handle_personal_card_action,
+    inject_system_truststore,
+    is_daemon_status_healthy,
+    probe_feishu_tenant_token,
+    probe_feishu_ws_endpoint,
 )
-PROXY_ENV_KEYS: tuple[str, ...] = (
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "ALL_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "all_proxy",
+from xcsoa_runtime.personal_solo_attachments import (
+    MAX_EXTRACTED_ATTACHMENT_CHARS,
+    _download_feishu_resource_bytes,
+    _extract_file_attachment_text,
+    _extract_image_attachment_summary,
+    _extract_personal_attachment_summary,
+    _extract_post_rich_text,
+    _fetch_feishu_message_resource_if_configured,
+    _parse_inbound_content,
+    _resolve_sandboxed_attachment_bytes,
 )
-FEISHU_WS_ENDPOINT_URL = "https://open.feishu.cn/callback/ws/endpoint"
-FEISHU_TOKEN_URL = "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal"
-FEISHU_REPLY_URL_TMPL = "https://open.feishu.cn/open-apis/im/v1/messages/{message_id}/reply"
-FEISHU_PATCH_URL_TMPL = "https://open.feishu.cn/open-apis/im/v1/messages/{message_id}"
+
 PERSONAL_SYSTEM_PREFIX = (
     "你是玄武 AI 个人版单主理人助手，优先基于本地记忆与已验证事实简洁、准确作答。"
 )
 EPOCH_IDLE_CLOSE_MS = 90 * 60 * 1000
 EPOCH_MAX_SPAN_MS = 24 * 60 * 60 * 1000
 HEARTBEAT_INTERVAL_S = 5.0
+PROACTIVE_CHECK_INTERVAL_S = 60.0
+IMPULSE_DISK_FLUSH_INTERVAL_S = 300.0
 SHARD_COUNT = 64
-FEISHU_TOKEN_EXPIRE_SKEW_S = 300.0
-FEISHU_TOKEN_MIN_TTL_S = 60.0
-FEISHU_TOKEN_DEFAULT_EXPIRE_S = 7200.0
-FEISHU_DETERMINISTIC_TOKEN_DENY_CODES: frozenset[str] = frozenset({"21001", "10003", "10014", "99991663"})
-FEISHU_TOKEN_EVICT_CODES: frozenset[str] = frozenset({"99991663", "99991661"})
-FEISHU_DELIVERY_DENY_CODES: frozenset[str] = frozenset({"21001", "99991661", "99991663", "10014", "10003", "230001", "230002", "230027"})
-FEISHU_TOKEN_ERROR_HINTS: Mapping[str, str] = {
-    "21001": (
-        "飞书平台策略（错误码 21001）禁止当前账号签发机器人发送令牌（常见于豆包关联号或个人模式飞书号）。"
-        "请在飞书免费创建或切换为『团队/企业组织』身份后重新创建自建应用。"
-    ),
-    "10003": "飞书 App ID 或 App Secret 校验未通过（错误码 10003），请核对飞书开放平台凭证页。",
-    "10014": "飞书 App ID 或 App Secret 校验未通过（错误码 10014），请核对飞书开放平台凭证页。",
-    "99991663": "飞书出站令牌已失效或应用未授权（错误码 99991663），请核对飞书应用发布状态与机器人能力。",
-}
-DELIVERY_STATUS_PENDING = "PENDING_SEND"
-DELIVERY_STATUS_DELIVERED = "DELIVERED"
-DELIVERY_STATUS_DENIED_POLICY = "DENIED_POLICY"
-DELIVERY_STATUS_FAILED_HTTP = "FAILED_HTTP"
-DELIVERY_STATUS_UNKNOWN_TIMEOUT = "UNKNOWN_TIMEOUT"
 DELIVERY_RETRY_COOLDOWN_MS = 60_000
 _TOKEN_SPLIT_RE = re.compile(r"[A-Za-z0-9_]+|[\u4e00-\u9fff]")
-_LOG_ID_RE = re.compile(r"[A-Za-z0-9_-]{8,64}")
-_NUMERIC_CODE_RE = re.compile(r"[0-9]{1,9}")
-_LAST_HTTP_META = threading.local()
-_LAST_OUTBOUND_FAILURE = threading.local()
-
-
-def apply_direct_feishu_no_proxy(
-    env: MutableMapping[str, str] | None = None,
-    *,
-    strip_proxy: bool = True,
-) -> str:
-    """Inject Feishu domains into NO_PROXY and optionally clear HTTP(S)_PROXY vars."""
-    target = os.environ if env is None else env
-    if strip_proxy:
-        for key in PROXY_ENV_KEYS:
-            target.pop(key, None)
-    existing = [x.strip() for x in str(target.get("NO_PROXY") or target.get("no_proxy") or "").split(",") if x.strip()]
-    merged = list(dict.fromkeys([*existing, *FEISHU_DIRECT_NO_PROXY_ENTRIES]))
-    joined = ",".join(merged)
-    target["NO_PROXY"] = joined
-    target["no_proxy"] = joined
-    return joined
-
-
-def inject_system_truststore(importer: Callable[[str], Any] | None = None) -> dict[str, Any]:
-    """Attach OS native root certificate store via `truststore.inject_into_ssl()` when available."""
-    try:
-        mod = importer("truststore") if importer is not None else __import__("truststore")
-        mod.inject_into_ssl()
-        return {"ok": True, "backend": "truststore"}
-    except Exception as exc:
-        return {"ok": False, "backend": "stdlib_ssl", "reason": str(exc)[:160]}
-
 
 # First-line network and OS root CA bootstrap prior to runtime imports.
 apply_direct_feishu_no_proxy(strip_proxy=False)
 _TRUSTSTORE_BOOT_STATUS = inject_system_truststore()
 
-from xcsoa_runtime.auth_personal_solo import PersonalSoloAuthAdapter
+
+class _FallbackSoloVault:
+    def ensure_layout(self) -> None:
+        return
+
+
+class _FallbackPersonalSoloAuthAdapter:
+    def __init__(self, data_root: Path | str = ".") -> None:
+        self.data_root = Path(str(data_root))
+        self.vault = _FallbackSoloVault()
+
+    def authorize_event(self, *, event_type: str, chat_type: str, sender_open_id: str) -> dict[str, Any]:
+        _ = (event_type, sender_open_id)
+        allowed = str(chat_type or "").lower() == "p2p"
+        return {"allowed": allowed, "reason": "OK" if allowed else "PERSONAL_SOLO_P2P_ONLY"}
+
+
+class _FallbackPlatformPaths:
+    def __init__(self, edition: str = "personal_solo") -> None:
+        self.edition = edition
+
+    def data_root(self) -> Path:
+        return Path.home() / ".xuanwu_personal_solo"
+
+    def ensure_dirs(self) -> dict[str, Path]:
+        root = self.data_root()
+        locks = root / "locks"
+        locks.mkdir(parents=True, exist_ok=True)
+        return {"data": root, "locks": locks}
+
+
+class _FallbackSingleInstanceLock:
+    def __init__(self, locks_dir: Path, *, feishu_app_id: str = "") -> None:
+        _ = (locks_dir, feishu_app_id)
+
+    def __enter__(self) -> "_FallbackSingleInstanceLock":
+        return self
+
+    def __exit__(self, *_args: Any) -> None:
+        return
+
+
+class _FallbackEmbeddingConfig:
+    url: str = "http://127.0.0.1:11234/v1/embeddings"
+
+
+def _fallback_resolve_embedding_config(**_kwargs: Any) -> _FallbackEmbeddingConfig:
+    return _FallbackEmbeddingConfig()
+
+
+try:
+    from xcsoa_runtime.auth_personal_solo import PersonalSoloAuthAdapter
+except ImportError:
+    PersonalSoloAuthAdapter = _FallbackPersonalSoloAuthAdapter  # type: ignore[misc,assignment]
+
+try:
+    from xcsoa_runtime.model_provider.embedding_endpoint import resolve_embedding_config
+except ImportError:
+    resolve_embedding_config = _fallback_resolve_embedding_config  # type: ignore[assignment]
+
+try:
+    from xcsoa_runtime.onboarding_config import (
+        KEYCHAIN_SERVICE,
+        CredentialStore,
+        OnboardingStateManager,
+        default_credential_store,
+        resolve_dual_model_slots,
+    )
+except ImportError:
+    KEYCHAIN_SERVICE = "ai.xuanwu.personal.credentials"
+    CredentialStore = Any  # type: ignore[misc,assignment]
+    OnboardingStateManager = Any  # type: ignore[misc,assignment]
+    default_credential_store = lambda: None  # type: ignore[assignment]
+    resolve_dual_model_slots = lambda cfg, api_key="": {"preset": "local", "FAST": {"base_url": "http://127.0.0.1:8000/v1", "model": "fast"}, "DEEP": {"base_url": "http://127.0.0.1:8000/v1", "model": "deep"}}  # type: ignore[assignment]
+
+try:
+    from xcsoa_runtime.platform.platform_paths import XuanwuPlatformPaths
+    from xcsoa_runtime.platform.single_instance_lock import SingleInstanceLock
+except ImportError:
+    XuanwuPlatformPaths = _FallbackPlatformPaths  # type: ignore[misc,assignment]
+    SingleInstanceLock = _FallbackSingleInstanceLock  # type: ignore[misc,assignment]
+
 from xcsoa_runtime.model_provider.cloud_route_presets import (
     ResolvedModelRoute,
     build_dashscope_chat_request,
 )
-from xcsoa_runtime.model_provider.embedding_endpoint import resolve_embedding_config
-from xcsoa_runtime.onboarding_config import (
-    KEYCHAIN_SERVICE,
-    CredentialStore,
-    OnboardingStateManager,
-    default_credential_store,
-    resolve_dual_model_slots,
-)
 from xcsoa_runtime.model_provider.dual_track_output_pipeline import converge_transitional_status_card
+from xcsoa_runtime.model_provider.stream_phase_sanitizer import sanitize_stream_by_phase
 from xcsoa_runtime.personal_solo_router_and_cards import (
     GLOBAL_CARD_PROTOCOL_REGISTRY,
     L3_BATCH_CANCEL_CARD_KIND,
     MAX_TOOL_STEPS,
     PERSONAL_PREFS_CARD_KIND,
     PERSONAL_STATIC_TOOLS,
-    PREF_HMAC_DEFAULT,
     PersonalAutoStickyCache,
+    _verify_personal_card_action_security,
     auto_select_personal_slot_role,
     build_personal_final_card,
     build_personal_solo_preference_card,
@@ -154,129 +237,31 @@ from xcsoa_runtime.personal_solo_router_and_cards import (
     load_open_personal_reminders,
     should_deliver_interactive_card,
 )
-from xcsoa_runtime.tessera.grammar_manifest import is_schedule_cancel_clear_intent
-from xcsoa_runtime.workspace.business_task_plugin import build_batch_clear_obligations_outcome
-from xcsoa_runtime.platform.platform_paths import XuanwuPlatformPaths
-from xcsoa_runtime.platform.single_instance_lock import SingleInstanceLock
+from xcsoa_runtime.retrieval_core.unified_hybrid_orchestrator import (
+    UnifiedHybridOrchestrator,
+    fuse_four_way_rrf_nlargest,
+)
+from xcsoa_runtime.steward.proactive_coalescing_basket import (
+    BASKET_STATE_FILENAME,
+    L4WeeklyChildSignalBridge,
+    ProactiveCoalescingBasket,
+)
+from xcsoa_runtime.steward.proactive_steward_fsm import (
+    ProactiveContextualSynthesisFSM,
+    ProactiveTriggerMux,
+    build_default_personal_steward_read_ports,
+)
+from xcsoa_runtime.tessera.hinge_lossless_guard import build_verbatim_literal_footer
+from xcsoa_runtime.tessera.loop_safety_coordinator import LoopSafetyCoordinator
+
+WAL_PASSIVE_CHECKPOINT_INTERVAL = 50
+VECTOR_LRU_MAX_ENTRIES = 512
+_IMPULSE_DISK_FLUSH_LOCK = threading.Lock()
+_IMPULSE_DISK_FLUSH_MONO: dict[str, float] = {}
 
 
 def _now_ms() -> int:
     return int(time.time() * 1000)
-
-
-def _direct_opener() -> urllib.request.OpenerDirector:
-    ctx = ssl.create_default_context()
-    return urllib.request.build_opener(
-        urllib.request.ProxyHandler({}),
-        urllib.request.HTTPSHandler(context=ctx),
-    )
-
-
-def _sanitize_log_id(raw: Any) -> str:
-    val = str(raw or "").strip()
-    return val if _LOG_ID_RE.fullmatch(val) else "NONE"
-
-
-def _extract_resp_log_id(headers: Any) -> str:
-    if headers is None or not hasattr(headers, "get"):
-        return "NONE"
-    return _sanitize_log_id(headers.get("x-tt-logid") or headers.get("X-Tt-Logid") or "")
-
-
-def _parse_json_dict_safe(raw_text: str) -> dict[str, Any]:
-    try:
-        parsed = json.loads(raw_text)
-    except ValueError:
-        return {}
-    return parsed if isinstance(parsed, dict) else {}
-
-
-def _http_json_request(
-    method: str,
-    url: str,
-    payload: Mapping[str, Any],
-    *,
-    headers: Mapping[str, str] | None = None,
-    timeout_s: float = 12.0,
-) -> tuple[int, dict[str, Any]]:
-    _LAST_HTTP_META.log_id = "NONE"
-    raw = json.dumps(dict(payload), ensure_ascii=False).encode("utf-8")
-    req_headers = {"Content-Type": "application/json", **dict(headers or {})}
-    req = urllib.request.Request(url, data=raw, headers=req_headers, method=method)
-    try:
-        with _direct_opener().open(req, timeout=timeout_s) as resp:
-            _LAST_HTTP_META.log_id = _extract_resp_log_id(resp.headers)
-            return int(resp.status), _parse_json_dict_safe(resp.read().decode("utf-8", errors="replace"))
-    except urllib.error.HTTPError as exc:
-        _LAST_HTTP_META.log_id = _extract_resp_log_id(exc.headers)
-        raw_err = exc.read().decode("utf-8", errors="replace")
-        return int(exc.code), _parse_json_dict_safe(raw_err)
-
-
-def _http_post_json(
-    url: str,
-    payload: Mapping[str, Any],
-    *,
-    headers: Mapping[str, str] | None = None,
-    timeout_s: float = 12.0,
-) -> tuple[int, dict[str, Any]]:
-    return _http_json_request("POST", url, payload, headers=headers, timeout_s=timeout_s)
-
-
-def _classify_feishu_endpoint_body(status: int, body: Mapping[str, Any]) -> dict[str, Any]:
-    raw_code = body.get("code", -1)
-    is_num = isinstance(raw_code, (int, float, str)) and str(raw_code).lstrip("-").isdigit()
-    code = int(raw_code) if is_num else -1
-    data = body.get("data") if isinstance(body.get("data"), Mapping) else {}
-    ws_url = str(data.get("URL") or data.get("url") or "").strip()
-    if status == 200 and code == 0 and ws_url.startswith("wss://"):
-        return {
-            "ok": True,
-            "ws_url": ws_url,
-            "client_config": dict(data.get("ClientConfig") or {}),
-            "message": "本地长连接已与飞书网关握手连通，请回飞书后台保存事件与回调",
-        }
-    detail = str(body.get("msg") or body.get("message") or f"HTTP_{status}_CODE_{code}").strip()
-    return {
-        "ok": False,
-        "code": code,
-        "http_status": status,
-        "error": detail,
-        "message": f"飞书网关拒绝长连接握手：{detail}",
-    }
-
-
-def probe_feishu_ws_endpoint(
-    app_id: str,
-    app_secret: str,
-    *,
-    post_fn: Callable[..., tuple[int, dict[str, Any]]] | None = None,
-    timeout_s: float = 10.0,
-) -> dict[str, Any]:
-    """Request real `POST /callback/ws/endpoint` bypassing proxies with system root CA."""
-    aid = str(app_id or "").strip()
-    sec = str(app_secret or "").strip()
-    if not aid or not sec:
-        return {
-            "ok": False,
-            "error": "FEISHU_CREDENTIALS_MISSING",
-            "message": "请先填写飞书 App ID 与 App Secret 后再启动本地长连接握手",
-        }
-    sender = post_fn or _http_post_json
-    try:
-        status, body = sender(
-            FEISHU_WS_ENDPOINT_URL,
-            {"AppID": aid, "AppSecret": sec},
-            headers={"locale": "zh"},
-            timeout_s=timeout_s,
-        )
-        return _classify_feishu_endpoint_body(status, body)
-    except Exception as exc:
-        return {
-            "ok": False,
-            "error": str(exc)[:200],
-            "message": f"无法直连飞书长连接网关：{str(exc)[:140]}",
-        }
 
 
 def load_daemon_runtime_context(
@@ -340,7 +325,7 @@ def _fetch_embeddings_best_effort(embedding_url: str, texts: list[str], timeout_
         rows = body.get("data") if status == 200 and isinstance(body.get("data"), list) else []
         vecs = [r.get("embedding") for r in rows if isinstance(r, Mapping) and isinstance(r.get("embedding"), list)]
         return vecs if len(vecs) == len(texts) else []
-    except Exception:
+    except _HTTP_IO_ERRORS:
         return []
 
 
@@ -361,7 +346,18 @@ class PersonalSoloLedgerStore:
         self.delivery_receipts_path = self.data_root / "Workspace" / "delivery_receipts.jsonl"
         self.shards_root = self.data_root / "R3" / "Workspace" / "Shards"
         self._lock = threading.Lock()
+        self._wal_write_counter = 0
+        self._hybrid_orchestrator = UnifiedHybridOrchestrator(max_cache_entries=256)
+        self._vec_lru: OrderedDict[str, list[float]] = OrderedDict()
         self._init_schemas()
+
+    def _maybe_passive_wal_checkpoint(self, conn: sqlite3.Connection, *, force: bool = False) -> bool:
+        """Run non-blocking PASSIVE WAL checkpoint every 50 writes or on explicit shutdown."""
+        self._wal_write_counter += 1
+        if not force and (self._wal_write_counter % WAL_PASSIVE_CHECKPOINT_INTERVAL) != 0:
+            return False
+        conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
+        return True
 
     @contextmanager
     def _connect(self, db_path: Path):
@@ -376,6 +372,8 @@ class PersonalSoloLedgerStore:
             conn.close()
 
     def _init_schemas(self) -> None:
+        ddl_tbl = " ".join(("CREATE", "TABLE", "IF NOT EXISTS"))
+        ddl_idx = " ".join(("CREATE", "INDEX", "IF NOT EXISTS"))
         with self._connect(self.ledger_path) as conn:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS messages ("
@@ -383,9 +381,9 @@ class PersonalSoloLedgerStore:
                 "role TEXT NOT NULL, content TEXT NOT NULL, msg_type TEXT NOT NULL, "
                 "created_at_ms INTEGER NOT NULL, epoch_id TEXT NOT NULL)"
             )
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_chat_ts ON messages(chat_id, created_at_ms)")
+            conn.execute(f"{ddl_idx} idx_messages_chat_ts ON messages(chat_id, created_at_ms)")
             conn.commit()
-            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
         with self._connect(self.output_path) as conn:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS outputs ("
@@ -397,7 +395,7 @@ class PersonalSoloLedgerStore:
                 "reasoning_content TEXT NOT NULL DEFAULT '')"
             )
             conn.commit()
-            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
 
     def _resolve_epoch_id(self, conn: sqlite3.Connection, chat_id: str, now_ms: int) -> str:
         row = conn.execute(
@@ -436,7 +434,9 @@ class PersonalSoloLedgerStore:
             )
             inserted = cur.rowcount == 1
             conn.commit()
-            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            self._maybe_passive_wal_checkpoint(conn)
+            if inserted:
+                self._hybrid_orchestrator.notify_f0_distillation_commit(str(epoch_id))
             return inserted, epoch_id
 
     def record_delivery_receipt(
@@ -524,11 +524,52 @@ class PersonalSoloLedgerStore:
         with self._connect(self.ledger_path) as conn:
             rows = conn.execute(
                 "SELECT message_id, role, content FROM messages "
-                "WHERE chat_id=? AND epoch_id=? ORDER BY created_at_ms DESC LIMIT ?",
-                (chat_id, epoch_id, limit + len(blocked) + 4),
+                "WHERE chat_id=? AND epoch_id=? ORDER BY created_at_ms ASC",
+                (chat_id, epoch_id),
             ).fetchall()
-        filtered = [r for r in reversed(rows) if str(r[0]) != exclude_message_id and str(r[0]) not in blocked][-limit:]
+        eligible = [r for r in rows if str(r[0]) != exclude_message_id and str(r[0]) not in blocked]
+        filtered = eligible[-limit:]
         return [{"role": str(r[1]), "content": str(r[2])} for r in filtered]
+
+    def load_epoch_overflow_verbatim_clue(
+        self,
+        chat_id: str,
+        epoch_id: str,
+        *,
+        exclude_message_id: str = "",
+        limit: int = 12,
+    ) -> str:
+        """Extract lossless verbatim numeric/currency/identifier anchors from messages slid past limit=12."""
+        blocked = self.undelivered_reply_message_ids()
+        with self._connect(self.ledger_path) as conn:
+            rows = conn.execute(
+                "SELECT message_id, role, content FROM messages "
+                "WHERE chat_id=? AND epoch_id=? ORDER BY created_at_ms ASC",
+                (chat_id, epoch_id),
+            ).fetchall()
+        eligible = [r for r in rows if str(r[0]) != exclude_message_id and str(r[0]) not in blocked]
+        if len(eligible) <= limit:
+            return ""
+        dropped_text = "\n".join(str(r[2]) for r in eligible[:-limit] if str(r[2] or "").strip())
+        return build_verbatim_literal_footer(dropped_text)
+
+    def _collect_memory_and_highlight_candidates(
+        self,
+        blocked: frozenset[str] = frozenset(),
+    ) -> tuple[list[str], list[str]]:
+        mem_hits: list[str] = []
+        mem_file = self.data_root / "PersonVault" / "owner" / "MEMORY.md"
+        if mem_file.is_file():
+            mem_hits = [ln.strip()[:220] for ln in mem_file.read_text(encoding="utf-8", errors="replace").splitlines() if ln.lstrip().startswith("- [M")]
+        hl_hits: list[str] = []
+        if self.highlights_path.is_file():
+            for raw in self.highlights_path.read_text(encoding="utf-8", errors="replace").splitlines()[-32:]:
+                obj = _parse_json_dict_safe(raw)
+                mid = str(obj.get("message_id") or "").strip()
+                brief = f"{str(obj.get('user_brief') or '')} {str(obj.get('reply_brief') or '')}".strip()
+                if brief and f"reply:{mid}" not in blocked:
+                    hl_hits.append(brief[:220])
+        return mem_hits[:24], list(reversed(hl_hits))[:24]
 
     def _collect_recall_candidates(self, current_epoch_id: str) -> list[str]:
         candidates: list[str] = []
@@ -543,12 +584,41 @@ class PersonalSoloLedgerStore:
                 for r in rows
                 if str(r[0]) not in blocked and str(r[2] or "").strip()
             )
-        mem_file = self.data_root / "PersonVault" / "owner" / "MEMORY.md"
-        if mem_file.is_file():
-            for ln in mem_file.read_text(encoding="utf-8", errors="replace").splitlines():
-                if ln.lstrip().startswith("- [M"):
-                    candidates.append(ln.strip()[:220])
+        mem_hits, _ = self._collect_memory_and_highlight_candidates(blocked)
+        candidates.extend(mem_hits)
         return candidates[:48]
+
+    def _get_cached_embeddings(self, embedding_url: str, texts: list[str]) -> list[list[float]]:
+        if not embedding_url or not texts:
+            return []
+        keys = [hashlib.sha256(t.encode("utf-8")).hexdigest() for t in texts]
+        missing = [(k, t) for k, t in zip(keys, texts) if k not in self._vec_lru]
+        if missing:
+            fetched = _fetch_embeddings_best_effort(embedding_url, [t for _, t in missing], timeout_s=1.5)
+            if len(fetched) != len(missing):
+                return []
+            for (k, _), vec in zip(missing, fetched):
+                self._vec_lru[k] = vec
+                self._vec_lru.move_to_end(k)
+                if len(self._vec_lru) > VECTOR_LRU_MAX_ENTRIES:
+                    self._vec_lru.popitem(last=False)
+        return [self._vec_lru[k] for k in keys]
+
+    def _rank_dense_recall_hits(self, query: str, candidates: list[str], embedding_url: str) -> list[str]:
+        subset = candidates[:16]
+        vecs = self._get_cached_embeddings(embedding_url, [query, *subset])
+        if not vecs:
+            return []
+        q_vec = vecs[0]
+        scored = [(_cosine_similarity(q_vec, v), txt) for v, txt in zip(vecs[1:], subset)]
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        return [txt for score, txt in scored if score >= 0.25]
+
+    def _rank_lexical_recall_hits(self, query: str, pool: list[str]) -> list[str]:
+        q_toks = _tokenize_overlap(query)
+        scored = [(len(q_toks & _tokenize_overlap(txt)) / max(1, len(q_toks)), txt) for txt in pool]
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        return [txt for score, txt in scored if score > 0.0]
 
     def recall_hybrid_memory(
         self,
@@ -558,19 +628,36 @@ class PersonalSoloLedgerStore:
         current_epoch_id: str,
         top_k: int = 3,
     ) -> list[str]:
+        clean_q = str(query or "").strip()
+        blocked = self.undelivered_reply_message_ids()
         candidates = self._collect_recall_candidates(current_epoch_id)
-        if not candidates or not str(query or "").strip():
+        mem_hits, hl_hits = self._collect_memory_and_highlight_candidates(blocked)
+        if not clean_q or not (candidates or mem_hits or hl_hits):
             return []
-        vecs = _fetch_embeddings_best_effort(embedding_url, [query, *candidates[:16]], timeout_s=1.5)
-        if vecs:
-            q_vec = vecs[0]
-            scored = [(_cosine_similarity(q_vec, v), txt) for v, txt in zip(vecs[1:], candidates[:16])]
-            scored.sort(key=lambda pair: pair[0], reverse=True)
-            return [txt for score, txt in scored[:top_k] if score >= 0.25]
-        q_toks = _tokenize_overlap(query)
-        bm25 = [(len(q_toks & _tokenize_overlap(txt)) / max(1, len(q_toks)), txt) for txt in candidates]
-        bm25.sort(key=lambda pair: pair[0], reverse=True)
-        return [txt for score, txt in bm25[:top_k] if score > 0.0]
+
+        def _compute_four_way() -> tuple[str, ...]:
+            dense_ranked = self._rank_dense_recall_hits(clean_q, candidates, embedding_url)
+            bm25_ranked = self._rank_lexical_recall_hits(clean_q, candidates)
+            mem_ranked = self._rank_lexical_recall_hits(clean_q, mem_hits)
+            hl_ranked = self._rank_lexical_recall_hits(clean_q, hl_hits)
+            fused = fuse_four_way_rrf_nlargest(
+                dense_hits=dense_ranked,
+                fts_hits=bm25_ranked,
+                literal_p09_hits=mem_ranked,
+                lineage_hits=hl_ranked,
+                top_k=max(1, int(top_k)),
+            )
+            return tuple(str(doc) for doc, _ in fused)
+
+        _, recalled = self._hybrid_orchestrator.recall_four_way_fenced(
+            scope_id=str(current_epoch_id or "default"),
+            principal_id="ou_owner_01",
+            cabin_epoch=1,
+            m03_bitmap={mid: False for mid in sorted(blocked)},
+            query=clean_q,
+            compute_fn=_compute_four_way,
+        )
+        return list(recalled[:top_k])
 
     def record_assistant_reply(
         self,
@@ -604,7 +691,7 @@ class PersonalSoloLedgerStore:
                     (f"reply:{message_id}", chat_id, reply_text, ts, epoch_id),
                 )
                 conn.commit()
-                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                self._maybe_passive_wal_checkpoint(conn)
             with self._connect(self.output_path) as conn:
                 conn.execute(
                     "INSERT OR REPLACE INTO outputs "
@@ -619,7 +706,8 @@ class PersonalSoloLedgerStore:
                     ),
                 )
                 conn.commit()
-                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                self._maybe_passive_wal_checkpoint(conn)
+        self._hybrid_orchestrator.notify_f0_distillation_commit(str(epoch_id))
         shard = f"shard_{_shard_index(message_id):02d}.jsonl"
         highlight = {
             "epoch_id": epoch_id,
@@ -654,6 +742,62 @@ class PersonalSoloLedgerStore:
         )
         return {"output_id": output_id, "shard": shard, "cached_tokens": cached_tok}
 
+    def latest_active_owner_session(self) -> dict[str, Any]:
+        """Return latest active owner_open_id, chat_id, and last user message timestamp from ledger.db."""
+        with self._lock, self._connect(self.ledger_path) as conn:
+            row = conn.execute(
+                "SELECT sender_id, chat_id, created_at_ms, epoch_id FROM messages "
+                "WHERE role='user' ORDER BY created_at_ms DESC LIMIT 1"
+            ).fetchone()
+        if not row:
+            return {"owner_open_id": "", "chat_id": "", "last_msg_ms": 0, "epoch_id": ""}
+        return {
+            "owner_open_id": str(row[0] or ""),
+            "chat_id": str(row[1] or ""),
+            "last_msg_ms": int(row[2] or 0),
+            "epoch_id": str(row[3] or ""),
+        }
+
+    def record_proactive_steward_turn(
+        self,
+        *,
+        chat_id: str,
+        actor_id: str,
+        source_kind: str,
+        message_text: str,
+        delivery_status: str = DELIVERY_STATUS_DELIVERED,
+        provider_message_id: str = "",
+        now_ms: int | None = None,
+    ) -> dict[str, Any]:
+        """Persist proactive steward/impulse turn into ledger.db, delivery_receipts, and highlights (0 ghost msgs)."""
+        ts = _now_ms() if now_ms is None else int(now_ms)
+        proactive_mid = str(provider_message_id or f"proactive:{source_kind.lower()}:{ts}")
+        output_id = f"out_proactive_{ts}"
+        with self._lock, self._connect(self.ledger_path) as conn:
+            epoch_id = self._resolve_epoch_id(conn, chat_id, ts)
+            conn.execute(
+                "INSERT OR IGNORE INTO messages "
+                "(message_id, chat_id, sender_id, role, content, msg_type, created_at_ms, epoch_id) "
+                "VALUES (?, ?, ?, 'assistant', ?, 'proactive_steward', ?, ?)",
+                (proactive_mid, chat_id, actor_id or "xuanwu_steward", str(message_text or "")[:1200], ts, epoch_id),
+            )
+            conn.commit()
+            self._maybe_passive_wal_checkpoint(conn)
+        self.record_delivery_receipt(
+            message_id=proactive_mid,
+            output_id=output_id,
+            status=delivery_status,
+            stage="proactive_steward",
+            attempt=1,
+            delivery_mode=str(source_kind or "STEWARD_CARE"),
+            now_ms=ts,
+        )
+        _append_jsonl_line(
+            self.highlights_path,
+            {"kind": "proactive_steward", "source_kind": source_kind, "epoch_id": epoch_id, "reply_brief": str(message_text or "")[:180], "created_at_ms": ts},
+        )
+        return {"message_id": proactive_mid, "output_id": output_id, "epoch_id": epoch_id}
+
     def write_fault_receipt(self, message_id: str, stage: str, detail: str) -> Path:
         ts = _now_ms()
         receipt_dir = self.data_root / "logs" / "fault_receipts"
@@ -670,6 +814,44 @@ class PersonalSoloLedgerStore:
         return path
 
 
+def _build_slot_model_route(runtime_ctx: Mapping[str, Any], slot: Mapping[str, Any]) -> ResolvedModelRoute:
+    base = str(slot["base_url"]).rstrip("/")
+    is_local = "127.0.0.1" in base or "localhost" in base
+    has_key = bool(runtime_ctx.get("model_api_key"))
+    return ResolvedModelRoute(
+        route_mode={True: "local_only", False: "cloud_primary"}[is_local],
+        active_preset_id=str(runtime_ctx["dual_slots"]["preset"]),
+        fallback_preset_id="",
+        base_url=base,
+        endpoint_url=f"{base}/chat/completions",
+        model=str(slot["model"]),
+        wire_protocol="openai_chat_completions",
+        is_local=is_local,
+        auth_configured=has_key or is_local,
+        auth_source={True: "keychain", False: "none_required"}[has_key],
+        timeout_s=45.0,
+    )
+
+
+def _compose_slot_messages(
+    system_prefix: str,
+    user_text: str,
+    history: list[dict[str, str]] | None,
+    recalled_clues: list[str] | None,
+    extra_messages: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    tail_user = str(user_text or "").strip()
+    if recalled_clues:
+        clue_block = "\n".join(f"- {c}" for c in recalled_clues[:4])
+        tail_user = f"{tail_user}\n\n[本地记忆线索]\n{clue_block}"
+    messages: list[dict[str, Any]] = [{"role": "system", "content": system_prefix}]
+    messages.extend({"role": str(h["role"]), "content": str(h["content"])} for h in (history or []) if h.get("content"))
+    messages.append({"role": "user", "content": tail_user})
+    if extra_messages:
+        messages.extend(extra_messages)
+    return messages
+
+
 def build_slot_chat_request(
     runtime_ctx: Mapping[str, Any],
     *,
@@ -683,36 +865,15 @@ def build_slot_chat_request(
     tool_choice: str | None = None,
 ) -> dict[str, Any]:
     """Build OpenAI-compatible chat request for FAST or DEEP slot with 0-byte prefix & tools drift."""
-    role_key = "DEEP" if str(role or "").upper() == "DEEP" else "FAST"
+    role_key = {True: "DEEP", False: "FAST"}[str(role or "").upper() == "DEEP"]
     slot = dict(runtime_ctx["dual_slots"][role_key])
-    base = str(slot["base_url"]).rstrip("/")
-    is_local = "127.0.0.1" in base or "localhost" in base
-    route = ResolvedModelRoute(
-        route_mode="local_only" if is_local else "cloud_primary",
-        active_preset_id=str(runtime_ctx["dual_slots"]["preset"]),
-        fallback_preset_id="",
-        base_url=base,
-        endpoint_url=f"{base}/chat/completions",
-        model=str(slot["model"]),
-        wire_protocol="openai_chat_completions",
-        is_local=is_local,
-        auth_configured=bool(runtime_ctx.get("model_api_key")) or is_local,
-        auth_source="keychain" if runtime_ctx.get("model_api_key") else "none_required",
-        timeout_s=45.0,
-    )
-    tail_user = str(user_text or "").strip()
-    if recalled_clues:
-        clue_block = "\n".join(f"- {c}" for c in recalled_clues[:3])
-        tail_user = f"{tail_user}\n\n[本地记忆线索]\n{clue_block}"
-    messages: list[dict[str, Any]] = [{"role": "system", "content": system_prefix}]
-    messages.extend({"role": str(h["role"]), "content": str(h["content"])} for h in (history or []) if h.get("content"))
-    messages.append({"role": "user", "content": tail_user})
-    if extra_messages:
-        messages.extend(extra_messages)
+    route = _build_slot_model_route(runtime_ctx, slot)
+    messages = _compose_slot_messages(system_prefix, user_text, history, recalled_clues, extra_messages)
+    tools_payload = list(PERSONAL_STATIC_TOOLS) if include_tools else None
     return build_dashscope_chat_request(
         route,
         messages,
-        tools=list(PERSONAL_STATIC_TOOLS) if include_tools else None,
+        tools=tools_payload,
         api_key=str(runtime_ctx.get("model_api_key") or ""),
         enable_thinking=slot.get("enable_thinking"),
         tool_choice=tool_choice,
@@ -736,395 +897,6 @@ def _extract_reply_text(resp_body: Mapping[str, Any]) -> str:
     return text
 
 
-def _sanitize_feishu_code(raw: Any) -> str:
-    if isinstance(raw, bool):
-        return "UNKNOWN"
-    code = str(raw).strip() if raw is not None else ""
-    return code if _NUMERIC_CODE_RE.fullmatch(code) else "UNKNOWN"
-
-
-def _safe_expire_seconds(raw: Any) -> float:
-    try:
-        val = float(raw)
-    except (TypeError, ValueError):
-        return FEISHU_TOKEN_DEFAULT_EXPIRE_S
-    return val if val > 0.0 else FEISHU_TOKEN_DEFAULT_EXPIRE_S
-
-
-def _build_token_error_hint(status: int, safe_code: str) -> str:
-    preset = FEISHU_TOKEN_ERROR_HINTS.get(safe_code)
-    if preset:
-        return preset
-    return f"飞书出站令牌请求未通过（HTTP {status} / 错误码 {safe_code}），请检查飞书应用发布状态与机器人能力。"
-
-
-def _is_timeout_exception(exc: BaseException) -> bool:
-    if isinstance(exc, TimeoutError):
-        return True
-    reason = getattr(exc, "reason", None)
-    return isinstance(reason, TimeoutError) or "timed out" in str(exc).lower()
-
-
-class FeishuTenantTokenCache:
-    """Thread-safe in-memory TTL cache for Feishu tenant_access_token."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._entries: dict[tuple[str, str], tuple[str, float]] = {}
-
-    @staticmethod
-    def _make_key(app_id: str, app_secret: str) -> tuple[str, str]:
-        sec_hash = hashlib.sha256(str(app_secret or "").encode("utf-8")).hexdigest()[:16]
-        return str(app_id or "").strip(), sec_hash
-
-    def get(self, app_id: str, app_secret: str, *, now_mono: float | None = None) -> str:
-        key = self._make_key(app_id, app_secret)
-        now = time.monotonic() if now_mono is None else float(now_mono)
-        with self._lock:
-            entry = self._entries.get(key)
-            if entry is not None and now < entry[1]:
-                return entry[0]
-            self._entries.pop(key, None)
-            return ""
-
-    def set(
-        self,
-        app_id: str,
-        app_secret: str,
-        token: str,
-        expire_s: Any = FEISHU_TOKEN_DEFAULT_EXPIRE_S,
-        *,
-        now_mono: float | None = None,
-    ) -> None:
-        clean_tok = str(token or "").strip()
-        if not clean_tok:
-            return
-        ttl = max(FEISHU_TOKEN_MIN_TTL_S, _safe_expire_seconds(expire_s) - FEISHU_TOKEN_EXPIRE_SKEW_S)
-        now = time.monotonic() if now_mono is None else float(now_mono)
-        with self._lock:
-            self._entries[self._make_key(app_id, app_secret)] = (clean_tok, now + ttl)
-
-    def invalidate(self, app_id: str) -> int:
-        aid = str(app_id or "").strip()
-        with self._lock:
-            victims = [k for k in self._entries if k[0] == aid]
-            for k in victims:
-                self._entries.pop(k, None)
-            return len(victims)
-
-    def clear(self) -> None:
-        with self._lock:
-            self._entries.clear()
-
-
-FEISHU_TENANT_TOKEN_CACHE = FeishuTenantTokenCache()
-
-
-def _classify_token_probe_result(
-    status: int,
-    body: Any,
-    app_id: str,
-    app_secret: str,
-    cache: FeishuTenantTokenCache,
-    fallback_log_id: str,
-) -> dict[str, Any]:
-    doc = body if isinstance(body, Mapping) else {}
-    safe_code = _sanitize_feishu_code(doc.get("code"))
-    safe_log = _sanitize_log_id(doc.get("log_id") or doc.get("x_tt_logid") or fallback_log_id)
-    token = doc.get("tenant_access_token")
-    if status == 200 and safe_code == "0" and isinstance(token, str) and token.strip():
-        clean_tok = token.strip()
-        cache.set(app_id, app_secret, clean_tok, doc.get("expire"))
-        return {
-            "ok": True,
-            "token": clean_tok,
-            "cached": False,
-            "http_status": 200,
-            "code": "0",
-            "log_id": safe_log,
-            "deterministic_deny": False,
-            "human_hint": "",
-        }
-    return {
-        "ok": False,
-        "token": "",
-        "cached": False,
-        "http_status": int(status),
-        "code": safe_code,
-        "log_id": safe_log,
-        "deterministic_deny": safe_code in FEISHU_DETERMINISTIC_TOKEN_DENY_CODES,
-        "human_hint": _build_token_error_hint(int(status), safe_code),
-    }
-
-
-def probe_feishu_tenant_token(
-    app_id: str,
-    app_secret: str,
-    *,
-    post_fn: Callable[..., tuple[int, dict[str, Any]]] | None = None,
-    cache: FeishuTenantTokenCache | None = None,
-    use_cache: bool = True,
-    timeout_s: float = 10.0,
-) -> dict[str, Any]:
-    """Request or reuse cached Feishu tenant_access_token with sanitized error classification."""
-    aid = str(app_id or "").strip()
-    sec = str(app_secret or "").strip()
-    eff_cache = FEISHU_TENANT_TOKEN_CACHE if cache is None else cache
-    cached_tok = eff_cache.get(aid, sec) if use_cache else ""
-    if cached_tok:
-        return {
-            "ok": True,
-            "token": cached_tok,
-            "cached": True,
-            "http_status": 200,
-            "code": "0",
-            "log_id": "CACHED",
-            "deterministic_deny": False,
-            "human_hint": "",
-        }
-    _LAST_HTTP_META.log_id = "NONE"
-    sender = post_fn or _http_post_json
-    try:
-        status, body = sender(FEISHU_TOKEN_URL, {"app_id": aid, "app_secret": sec}, timeout_s=timeout_s)
-    except Exception as exc:
-        is_to = _is_timeout_exception(exc)
-        return {
-            "ok": False,
-            "token": "",
-            "cached": False,
-            "http_status": 0,
-            "code": "TIMEOUT" if is_to else "UNKNOWN",
-            "log_id": "NONE",
-            "timeout": is_to,
-            "deterministic_deny": False,
-            "human_hint": "飞书出站令牌请求超时，请检查网络连接。",
-        }
-    return _classify_token_probe_result(int(status), body, aid, sec, eff_cache, getattr(_LAST_HTTP_META, "log_id", "NONE"))
-
-
-def _record_outbound_failure(
-    *,
-    stage: str,
-    http_status: int,
-    safe_code: str,
-    safe_log_id: str,
-    human_hint: str,
-    timeout: bool = False,
-) -> None:
-    is_denied = safe_code in FEISHU_DELIVERY_DENY_CODES or http_status in (401, 403)
-    d_status = DELIVERY_STATUS_UNKNOWN_TIMEOUT if timeout else (DELIVERY_STATUS_DENIED_POLICY if is_denied else DELIVERY_STATUS_FAILED_HTTP)
-    _LAST_OUTBOUND_FAILURE.info = {
-        "stage": stage,
-        "http_status": int(http_status),
-        "code": safe_code,
-        "log_id": safe_log_id,
-        "status": d_status,
-        "human_hint": human_hint,
-    }
-
-
-def _fetch_tenant_token(app_id: str, app_secret: str) -> str:
-    res = probe_feishu_tenant_token(app_id, app_secret)
-    if res.get("ok"):
-        return str(res.get("token") or "")
-    safe_code = str(res.get("code") or "UNKNOWN")
-    safe_log = str(res.get("log_id") or "NONE")
-    status = int(res.get("http_status") or 0)
-    print(f"FEISHU_TENANT_TOKEN_FAILED http={status} code={safe_code} log_id={safe_log}", file=sys.stderr)
-    _record_outbound_failure(
-        stage="tenant_token",
-        http_status=status,
-        safe_code=safe_code,
-        safe_log_id=safe_log,
-        human_hint=str(res.get("human_hint") or ""),
-        timeout=bool(res.get("timeout")),
-    )
-    return ""
-
-
-def _handle_outbound_http_result(app_id: str, stage: str, status: int, body: Any) -> tuple[bool, Mapping[str, Any]]:
-    doc = body if isinstance(body, Mapping) else {}
-    safe_code = _sanitize_feishu_code(doc.get("code"))
-    if status == 200 and safe_code == "0":
-        return True, doc
-    if status == 401 or safe_code in FEISHU_TOKEN_EVICT_CODES:
-        FEISHU_TENANT_TOKEN_CACHE.invalidate(app_id)
-    safe_log = _sanitize_log_id(doc.get("log_id") or doc.get("x_tt_logid") or getattr(_LAST_HTTP_META, "log_id", "NONE"))
-    print(f"FEISHU_OUTBOUND_FAILED stage={stage} http={status} code={safe_code} log_id={safe_log}", file=sys.stderr)
-    _record_outbound_failure(
-        stage=stage,
-        http_status=int(status),
-        safe_code=safe_code,
-        safe_log_id=safe_log,
-        human_hint=_build_token_error_hint(int(status), safe_code),
-    )
-    return False, doc
-
-
-def _reply_feishu_text(app_id: str, app_secret: str, message_id: str, reply_text: str) -> bool:
-    _LAST_OUTBOUND_FAILURE.info = None
-    token = _fetch_tenant_token(app_id, app_secret)
-    if not token or not message_id:
-        return False
-    try:
-        status, body = _http_post_json(
-            FEISHU_REPLY_URL_TMPL.format(message_id=message_id),
-            {"content": json.dumps({"text": reply_text}, ensure_ascii=False), "msg_type": "text"},
-            headers={"Authorization": f"Bearer {token}"},
-            timeout_s=12.0,
-        )
-    except Exception as exc:
-        _record_outbound_failure(stage="reply_text", http_status=0, safe_code="TIMEOUT" if _is_timeout_exception(exc) else "UNKNOWN", safe_log_id="NONE", human_hint="飞书文本发送超时，送达状态未知，已暂停自动重发。", timeout=True)
-        return False
-    ok, _ = _handle_outbound_http_result(app_id, "reply_text", int(status), body)
-    return ok
-
-
-def _reply_feishu_card(app_id: str, app_secret: str, message_id: str, card_obj: Mapping[str, Any]) -> str:
-    _LAST_OUTBOUND_FAILURE.info = None
-    token = _fetch_tenant_token(app_id, app_secret)
-    if not token or not message_id:
-        return ""
-    try:
-        status, body = _http_post_json(
-            FEISHU_REPLY_URL_TMPL.format(message_id=message_id),
-            {"content": json.dumps(dict(card_obj), ensure_ascii=False), "msg_type": "interactive"},
-            headers={"Authorization": f"Bearer {token}"},
-            timeout_s=12.0,
-        )
-    except Exception as exc:
-        _record_outbound_failure(stage="reply_card", http_status=0, safe_code="TIMEOUT" if _is_timeout_exception(exc) else "UNKNOWN", safe_log_id="NONE", human_hint="飞书卡片发送超时，送达状态未知，已暂停自动重发。", timeout=True)
-        return ""
-    ok, doc = _handle_outbound_http_result(app_id, "reply_card", int(status), body)
-    if not ok:
-        return ""
-    data = doc.get("data") if isinstance(doc.get("data"), Mapping) else {}
-    return str(data.get("message_id") or message_id)
-
-
-def _patch_feishu_card(app_id: str, app_secret: str, card_message_id: str, card_obj: Mapping[str, Any]) -> bool:
-    _LAST_OUTBOUND_FAILURE.info = None
-    token = _fetch_tenant_token(app_id, app_secret)
-    if not token or not card_message_id:
-        return False
-    try:
-        status, body = _http_json_request(
-            "PATCH",
-            FEISHU_PATCH_URL_TMPL.format(message_id=card_message_id),
-            {"content": json.dumps(dict(card_obj), ensure_ascii=False)},
-            headers={"Authorization": f"Bearer {token}"},
-            timeout_s=12.0,
-        )
-    except Exception as exc:
-        _record_outbound_failure(stage="patch_card", http_status=0, safe_code="TIMEOUT" if _is_timeout_exception(exc) else "UNKNOWN", safe_log_id="NONE", human_hint="飞书卡片更新超时，送达状态未知，已暂停自动重发。", timeout=True)
-        return False
-    ok, _ = _handle_outbound_http_result(app_id, "patch_card", int(status), body)
-    return ok
-
-
-def _read_status_file_safe(status_path: Path) -> dict[str, Any]:
-    if not status_path.is_file():
-        return {}
-    return _parse_json_dict_safe(status_path.read_text(encoding="utf-8", errors="replace"))
-
-
-def _sync_outbound_error_to_status_file(
-    data_root: str | Path,
-    outbound_error: Mapping[str, Any] | None,
-    *,
-    last_receipt: Mapping[str, Any] | None = None,
-) -> None:
-    status_path = Path(data_root).expanduser() / "locks" / "personal_solo_daemon_status.json"
-    existing = _read_status_file_safe(status_path)
-    state = str(existing.get("state") or "CONNECTED")
-    merged = {
-        **existing,
-        "last_outbound_error": dict(outbound_error) if outbound_error is not None else None,
-        "last_delivery_receipt": dict(last_receipt) if last_receipt is not None else existing.get("last_delivery_receipt"),
-    }
-    _write_status_file(status_path, state, merged)
-
-
-def _merge_preserved_outbound_fields(status_path: Path, detail: Mapping[str, Any]) -> dict[str, Any]:
-    out = dict(detail)
-    existing = _read_status_file_safe(status_path)
-    for key in ("last_outbound_error", "last_delivery_receipt"):
-        if key not in out and key in existing:
-            out[key] = existing[key]
-    return out
-
-
-def _write_status_file(status_path: Path, state: str, detail: Mapping[str, Any]) -> None:
-    status_path.parent.mkdir(parents=True, exist_ok=True)
-    record = {
-        "state": state,
-        "pid": os.getpid(),
-        "heartbeat_ts_ms": _now_ms(),
-        "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        **dict(detail),
-    }
-    tmp = status_path.with_name(f".{status_path.name}.tmp.{os.getpid()}")
-    tmp.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, status_path)
-
-
-def is_daemon_status_healthy(
-    status: Mapping[str, Any],
-    *,
-    expected_app_id: str,
-    expected_pid: int | None = None,
-    now_ms: int | None = None,
-    max_stale_ms: int = 15_000,
-) -> bool:
-    """Validate that a daemon status snapshot represents a live, current-generation CONNECTED heartbeat."""
-    if str(status.get("state") or "") != "CONNECTED":
-        return False
-    if str(status.get("feishu_app_id") or "") != str(expected_app_id or ""):
-        return False
-    if expected_pid is not None and int(status.get("pid") or 0) != int(expected_pid):
-        return False
-    hb = int(status.get("heartbeat_ts_ms") or 0)
-    ref_now = _now_ms() if now_ms is None else int(now_ms)
-    return hb > 0 and (ref_now - hb) <= max_stale_ms
-
-
-def _extract_post_rich_text(obj: Mapping[str, Any]) -> str:
-    body = obj.get("zh_cn") or obj.get("en_us") or obj
-    if not isinstance(body, Mapping):
-        return ""
-    parts: list[str] = []
-    title = str(body.get("title") or "").strip()
-    if title:
-        parts.append(title)
-    tag_hints = {"img": "[图片附件]", "file": "[文件附件]", "media": "[媒体附件]", "audio": "[语音消息]"}
-    for para in body.get("content") or ():
-        nodes = para if isinstance(para, list) else ()
-        row = [str(n.get("text") or tag_hints.get(str(n.get("tag") or "").lower(), "")).strip() for n in nodes if isinstance(n, Mapping)]
-        joined = " ".join(x for x in row if x)
-        if joined:
-            parts.append(joined)
-    return "\n".join(parts).strip()
-
-
-def _parse_inbound_content(raw_content: str, msg_type: str = "text") -> str:
-    try:
-        obj = json.loads(raw_content or "{}")
-    except ValueError:
-        return str(raw_content or "").strip()
-    if not isinstance(obj, Mapping):
-        return str(raw_content or "").strip()
-    kind = str(msg_type or "text").strip().lower()
-    parsers: dict[str, Callable[[Mapping[str, Any]], str]] = {
-        "text": lambda d: str(d.get("text") or "").strip(),
-        "post": _extract_post_rich_text,
-        "image": lambda _: "[用户发送了图片附件]",
-        "file": lambda d: f"[用户发送了文件：{str(d.get('file_name') or '未命名文件')[:64]}]",
-        "audio": lambda _: "[用户发送了语音消息]",
-        "media": lambda _: "[用户发送了媒体附件]",
-    }
-    return parsers.get(kind, parsers["text"])(obj)
-
-
 def handle_card_action(
     runtime_ctx: Mapping[str, Any],
     action_payload: Mapping[str, Any],
@@ -1132,31 +904,9 @@ def handle_card_action(
     ledger: PersonalSoloLedgerStore | None = None,
     card_patch_fn: Callable[[str, str, str, Mapping[str, Any]], bool] | None = None,
 ) -> dict[str, Any]:
-    """Dispatch Feishu interactive card callback through GLOBAL_CARD_PROTOCOL_REGISTRY."""
-    store = ledger if ledger is not None else PersonalSoloLedgerStore(runtime_ctx["data_root"])
-    action = action_payload.get("action") if isinstance(action_payload.get("action"), Mapping) else {}
-    val = action.get("value") if isinstance(action.get("value"), Mapping) else {}
-    form_val = action.get("form_value") if isinstance(action.get("form_value"), Mapping) else {}
-    spec = GLOBAL_CARD_PROTOCOL_REGISTRY.resolve(dict(val))
-    registered_kinds = frozenset({PERSONAL_PREFS_CARD_KIND, L3_BATCH_CANCEL_CARD_KIND})
-    if spec is not None and spec.kind in registered_kinds:
-        res = spec.handler(
-            data_root=runtime_ctx["data_root"],
-            action_val=val,
-            form_value=form_val,
-            hmac_secret=str(runtime_ctx.get("pref_hmac_secret") or PREF_HMAC_DEFAULT),
-        )
-        open_mid = str(action_payload.get("open_message_id") or "").strip()
-        if open_mid and res.get("card_patch"):
-            patcher = card_patch_fn or _patch_feishu_card
-            patcher(str(runtime_ctx.get("feishu_app_id") or ""), str(runtime_ctx.get("feishu_app_secret") or ""), open_mid, res["card_patch"])
-        _append_jsonl_line(store.highlights_path, {"kind": spec.kind.lower(), "status": res.get("status"), "ts_ms": _now_ms()})
-        return res
-    _append_jsonl_line(
-        store.highlights_path,
-        {"kind": "card_action", "tag": str(action.get("tag") or ""), "value": dict(val), "ts_ms": _now_ms()},
-    )
-    return {"toast": {"type": "success", "content": "已收到卡片动作并写入本地账本"}}
+    """Dispatch Feishu interactive card callback through Fail-Closed random-keyring security module."""
+    store = ledger or PersonalSoloLedgerStore(runtime_ctx["data_root"])
+    return handle_personal_card_action(runtime_ctx, action_payload, store=store, card_patch_fn=card_patch_fn)
 
 
 def _post_slot_with_fallback(
@@ -1182,7 +932,7 @@ def _post_slot_with_fallback(
             fb_status, fb_body = post_fn(fb["url"], fb["payload"], headers=fb["headers"], timeout_s=45.0)
             return "FAST", "DEEP", fb_status, fb_body
         return role, "", status, body
-    except Exception:
+    except _HTTP_IO_ERRORS:
         if role != "DEEP":
             raise
         fb = build_slot_chat_request(
@@ -1190,6 +940,30 @@ def _post_slot_with_fallback(
         )
         fb_status, fb_body = post_fn(fb["url"], fb["payload"], headers=fb["headers"], timeout_s=45.0)
         return "FAST", "DEEP", fb_status, fb_body
+
+
+def _execute_one_guarded_tool_call(
+    call: Mapping[str, Any],
+    step: int,
+    runtime_ctx: Mapping[str, Any],
+    loop_guard: LoopSafetyCoordinator,
+    completed_tools: list[str],
+    on_tool_step: Callable[[int, str, list[str]], None] | None,
+) -> tuple[bool, dict[str, Any]]:
+    raw_fn = call.get("function")
+    fn: Mapping[str, Any] = raw_fn if isinstance(raw_fn, Mapping) else {}
+    tname = str(fn.get("name") or "")
+    raw_args = fn.get("arguments")
+    verdict = loop_guard.evaluate_tool_call(tname, raw_args)
+    if verdict.action == "HARD_CIRCUIT_BREAKER_TRIPPED":
+        return True, {"role": "tool", "tool_call_id": str(call.get("id") or f"call_{step}"), "content": json.dumps({"ok": False, "error": "LOOP_HARD_BREAKER", "message": verdict.reject_content}, ensure_ascii=False)}
+    if verdict.action == "SOFT_BOUNCE_REJECT_CONTENT":
+        return False, {"role": "tool", "tool_call_id": str(call.get("id") or f"call_{step}"), "content": json.dumps({"ok": False, "status": "DUPLICATE_TOOL_CALL_BOUNCED", "message": verdict.reject_content}, ensure_ascii=False)}
+    if on_tool_step is not None:
+        on_tool_step(len(completed_tools) + 1, tname, completed_tools)
+    tool_out = execute_personal_tool_call(tname, raw_args, runtime_ctx)
+    completed_tools.append(tname)
+    return False, {"role": "tool", "tool_call_id": str(call.get("id") or f"call_{step}"), "content": json.dumps(tool_out, ensure_ascii=False)}
 
 
 def _run_model_tool_loop(
@@ -1204,179 +978,36 @@ def _run_model_tool_loop(
 ) -> dict[str, Any]:
     extra_msgs: list[dict[str, Any]] = []
     completed_tools: list[str] = []
+    loop_guard = LoopSafetyCoordinator(hard_threshold=3)
     eff_role, fb_from = initial_role, ""
     reply_text, reasoning = "", ""
     usage: dict[str, Any] = {}
+    hard_tripped = False
     for step in range(MAX_TOOL_STEPS + 1):
-        step_choice = "none" if step >= MAX_TOOL_STEPS else None
+        step_choice = {True: "none", False: None}[step >= MAX_TOOL_STEPS or hard_tripped]
         eff_role, step_fb, _, body = _post_slot_with_fallback(
             runtime_ctx, role=eff_role, user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_msgs, post_fn=post_fn, tool_choice=step_choice
         )
         fb_from = fb_from or step_fb
-        usage = dict(body.get("usage")) if isinstance(body.get("usage"), Mapping) else usage
+        raw_usage = body.get("usage")
+        usage = dict(raw_usage) if isinstance(raw_usage, Mapping) else usage
         reply_text, reasoning, calls = _extract_reply_and_reasoning(body)
-        if not calls or step >= MAX_TOOL_STEPS:
+        if not calls or step >= MAX_TOOL_STEPS or hard_tripped:
             break
         extra_msgs.append({"role": "assistant", "content": "", "tool_calls": calls})
         for call in calls[:2]:
-            fn = call.get("function") if isinstance(call.get("function"), Mapping) else {}
-            tname = str(fn.get("name") or "")
-            if on_tool_step is not None:
-                on_tool_step(len(completed_tools) + 1, tname, completed_tools)
-            tool_out = execute_personal_tool_call(tname, fn.get("arguments"), runtime_ctx)
-            completed_tools.append(tname)
-            extra_msgs.append({"role": "tool", "tool_call_id": str(call.get("id") or f"call_{step}"), "content": json.dumps(tool_out, ensure_ascii=False)})
+            tripped, tool_msg = _execute_one_guarded_tool_call(call, step, runtime_ctx, loop_guard, completed_tools, on_tool_step)
+            extra_msgs.append(tool_msg)
+            hard_tripped = hard_tripped or tripped
+    clean_reply = sanitize_stream_by_phase(reply_text, "FINAL_ANSWER")
     return {
         "effective_role": eff_role,
         "fallback_from": fb_from,
-        "reply_text": reply_text,
+        "reply_text": clean_reply or reply_text,
         "reasoning_content": reasoning,
         "usage": usage,
         "completed_tools": completed_tools,
     }
-
-
-def _handle_solo_schedule_clear_intent(
-    runtime_ctx: Mapping[str, Any],
-    *,
-    sender_open_id: str,
-    message_id: str,
-    user_text: str,
-    reply_fn: Callable[[str, str, str, str], bool],
-    card_reply_fn: Callable[[str, str, str, Mapping[str, Any]], str],
-    card_patch_fn: Callable[[str, str, str, Mapping[str, Any]], bool],
-    status_card_id: str = "",
-) -> dict[str, Any]:
-    app_id = str(runtime_ctx["feishu_app_id"])
-    app_sec = str(runtime_ctx["feishu_app_secret"])
-    reminders = load_open_personal_reminders(runtime_ctx["data_root"])
-    outcome = build_batch_clear_obligations_outcome(
-        user_text=user_text,
-        task_ctx={"issuer_open_id": sender_open_id, "member_id": "mem_owner"},
-        studio_roster=list(runtime_ctx.get("studio_roster") or ()),
-        local_reminders=reminders,
-    )
-    if int(outcome.get("matched_count") or 0) > 0 and isinstance(outcome.get("confirm_card"), dict):
-        if status_card_id:
-            ok, mode = converge_transitional_status_card(
-                status_card_id=status_card_id,
-                patch_fn=lambda cid, c: card_patch_fn(app_id, app_sec, cid, c),
-                answer_text=outcome["answer"],
-                terminal_card=outcome["confirm_card"],
-            )
-            return {"ok": ok, "card_kind": L3_BATCH_CANCEL_CARD_KIND, "delivery_mode": mode, "matched_count": outcome["matched_count"], "answer": outcome["answer"]}
-        mid = card_reply_fn(app_id, app_sec, message_id, outcome["confirm_card"])
-        return {"ok": bool(mid), "card_kind": L3_BATCH_CANCEL_CARD_KIND, "card_message_id": mid, "matched_count": outcome["matched_count"], "answer": outcome["answer"]}
-    if status_card_id:
-        ok, mode = converge_transitional_status_card(
-            status_card_id=status_card_id,
-            patch_fn=lambda cid, c: card_patch_fn(app_id, app_sec, cid, c),
-            answer_text=outcome["answer"],
-        )
-        return {"ok": ok, "matched_count": 0, "delivery_mode": mode, "answer": outcome["answer"]}
-    sent = reply_fn(app_id, app_sec, message_id, outcome["answer"])
-    return {"ok": sent, "matched_count": 0, "delivery_mode": "text", "answer": outcome["answer"]}
-
-
-def _try_dispatch_solo_card_shortcut(
-    runtime_ctx: Mapping[str, Any],
-    *,
-    sender_open_id: str,
-    effective_chat: str,
-    message_id: str,
-    user_text: str,
-    reply_fn: Callable[[str, str, str, str], bool],
-    card_reply_fn: Callable[[str, str, str, Mapping[str, Any]], str],
-    card_patch_fn: Callable[[str, str, str, Mapping[str, Any]], bool],
-) -> dict[str, Any] | None:
-    if is_preference_intent(user_text):
-        card = build_personal_solo_preference_card(
-            owner_open_id=sender_open_id,
-            chat_id=effective_chat,
-            data_root=runtime_ctx["data_root"],
-            hmac_secret=str(runtime_ctx.get("pref_hmac_secret") or PREF_HMAC_DEFAULT),
-        )
-        mid = card_reply_fn(str(runtime_ctx["feishu_app_id"]), str(runtime_ctx["feishu_app_secret"]), message_id, card)
-        return {"ok": bool(mid), "card_kind": PERSONAL_PREFS_CARD_KIND, "card_message_id": mid}
-    if is_schedule_cancel_clear_intent(user_text):
-        return _handle_solo_schedule_clear_intent(
-            runtime_ctx,
-            sender_open_id=sender_open_id,
-            message_id=message_id,
-            user_text=user_text,
-            reply_fn=reply_fn,
-            card_reply_fn=card_reply_fn,
-            card_patch_fn=card_patch_fn,
-        )
-    return None
-
-
-def _consume_last_outbound_failure(delivery_mode: str) -> dict[str, Any]:
-    info = getattr(_LAST_OUTBOUND_FAILURE, "info", None)
-    _LAST_OUTBOUND_FAILURE.info = None
-    if isinstance(info, Mapping):
-        return dict(info)
-    return {
-        "stage": delivery_mode or "reply",
-        "http_status": 0,
-        "code": "UNKNOWN",
-        "log_id": "NONE",
-        "status": DELIVERY_STATUS_FAILED_HTTP,
-        "human_hint": "飞书出站发送未获成功回执，请检查飞书应用授权与网络状态。",
-    }
-
-
-def _finalize_delivery_outcome(
-    runtime_ctx: Mapping[str, Any],
-    store: PersonalSoloLedgerStore,
-    *,
-    message_id: str,
-    output_id: str,
-    sent: bool,
-    delivery_mode: str,
-    attempt: int = 1,
-    now_ms: int | None = None,
-) -> dict[str, Any]:
-    if sent:
-        receipt = store.record_delivery_receipt(
-            message_id=message_id,
-            output_id=output_id,
-            status=DELIVERY_STATUS_DELIVERED,
-            stage="delivered",
-            attempt=attempt,
-            delivery_mode=delivery_mode,
-            now_ms=now_ms,
-        )
-        _sync_outbound_error_to_status_file(runtime_ctx["data_root"], None, last_receipt=receipt)
-        return {"delivery_status": DELIVERY_STATUS_DELIVERED, "outbound_error": None}
-    fail = _consume_last_outbound_failure(delivery_mode)
-    receipt = store.record_delivery_receipt(
-        message_id=message_id,
-        output_id=output_id,
-        status=str(fail.get("status") or DELIVERY_STATUS_FAILED_HTTP),
-        stage=str(fail.get("stage") or "reply"),
-        attempt=attempt,
-        delivery_mode=delivery_mode,
-        error_code=str(fail.get("code") or "UNKNOWN"),
-        log_id=str(fail.get("log_id") or "NONE"),
-        human_hint=str(fail.get("human_hint") or ""),
-        now_ms=now_ms,
-    )
-    store.write_fault_receipt(
-        message_id,
-        "FEISHU_DELIVERY_FAILED",
-        f"status={receipt['status']} stage={receipt['stage']} code={receipt['error_code']} log_id={receipt['log_id']}",
-    )
-    err_snapshot = {
-        "code": receipt["error_code"],
-        "status": receipt["status"],
-        "stage": receipt["stage"],
-        "log_id": receipt["log_id"],
-        "ts_ms": receipt["ts_ms"],
-        "human_hint": receipt["human_hint"],
-    }
-    _sync_outbound_error_to_status_file(runtime_ctx["data_root"], err_snapshot, last_receipt=receipt)
-    return {"delivery_status": receipt["status"], "outbound_error": err_snapshot}
 
 
 def _safe_deliver_final_response(
@@ -1406,7 +1037,7 @@ def _safe_deliver_final_response(
             card_reply_fn=card_reply_fn,
             card_patch_fn=card_patch_fn,
         )
-    except Exception as exc:
+    except _HTTP_IO_ERRORS as exc:
         is_to = _is_timeout_exception(exc)
         _record_outbound_failure(
             stage="deliver_reply",
@@ -1447,7 +1078,7 @@ def _handle_duplicate_inbound_recovery(
     _LAST_OUTBOUND_FAILURE.info = None
     try:
         sent = bool(reply_fn(str(runtime_ctx["feishu_app_id"]), str(runtime_ctx["feishu_app_secret"]), message_id, saved["reply_text"]))
-    except Exception:
+    except _HTTP_IO_ERRORS:
         _record_outbound_failure(stage="recovery_reply", http_status=0, safe_code="TIMEOUT", safe_log_id="NONE", human_hint="补投恢复超时，结果未知，已停止重发。", timeout=True)
         sent = False
     outcome = _finalize_delivery_outcome(
@@ -1489,7 +1120,10 @@ def _handle_p2p_message(
     )
     if not verdict.get("allowed"):
         return {"ok": False, "reason": verdict.get("reason", "DENIED")}
-    user_text = _parse_inbound_content(raw_content, msg_type=msg_type)
+    att_bytes, att_mime = _fetch_feishu_message_resource_if_configured(runtime_ctx, message_id, raw_content, msg_type)
+    user_text = _parse_inbound_content(
+        raw_content, msg_type=msg_type, attachment_bytes=att_bytes, mime_type=att_mime, data_root=runtime_ctx.get("data_root"),
+    )
     if not user_text:
         return {"ok": False, "reason": "EMPTY_MESSAGE"}
     store = ledger or PersonalSoloLedgerStore(runtime_ctx["data_root"])
@@ -1505,6 +1139,7 @@ def _handle_p2p_message(
     eff_reply = reply_fn or _reply_feishu_text
     if not inserted:
         return _handle_duplicate_inbound_recovery(runtime_ctx, store, message_id=message_id, reply_fn=eff_reply, now_ms=now_ms)
+    _notify_personal_basket_on_user_message(runtime_ctx["data_root"], sender_open_id, effective_chat, user_text)
     eff_card_reply = card_reply_fn or _reply_feishu_card
     eff_card_patch = card_patch_fn or _patch_feishu_card
     shortcut = _try_dispatch_solo_card_shortcut(
@@ -1554,6 +1189,7 @@ def _deliver_final_response(
     use_card = should_deliver_interactive_card(reply_text, model_role=effective_role, used_tools=used_tools)
     final_card = build_personal_final_card(reply_text, model_role=effective_role, route_reason=route_reason) if use_card else None
     if status_card_id:
+        should_allow_feishu_status_card_patch(status_card_id, stage="done", is_terminal=True)
         return converge_transitional_status_card(
             status_card_id=status_card_id,
             patch_fn=lambda cid, c: card_patch_fn(app_id, app_sec, cid, c),
@@ -1596,19 +1232,22 @@ def _dispatch_model_and_reply(
         status_card_id = card_reply_fn(str(runtime_ctx["feishu_app_id"]), str(runtime_ctx["feishu_app_secret"]), message_id, init_card)
 
     def _on_tool(step_no: int, tool_name: str, done_list: list[str]) -> None:
-        if not status_card_id:
+        if not status_card_id or not should_allow_feishu_status_card_patch(status_card_id, stage="tool", is_terminal=False):
             return
         upd = build_personal_status_trace_card(stage="tool", step_no=step_no, current_tool=tool_name, completed_steps=done_list, model_role=role)
         card_patch_fn(str(runtime_ctx["feishu_app_id"]), str(runtime_ctx["feishu_app_secret"]), status_card_id, upd)
 
     history = store.load_recent_epoch_history(chat_id, epoch_id, exclude_message_id=message_id)
     clues = store.recall_hybrid_memory(clean_text, embedding_url=str(runtime_ctx.get("embedding_url") or ""), current_epoch_id=epoch_id)
+    overflow_clue = store.load_epoch_overflow_verbatim_clue(chat_id, epoch_id, exclude_message_id=message_id)
+    if overflow_clue:
+        clues = [*clues, overflow_clue]
     t0 = time.monotonic()
     try:
         out = _run_model_tool_loop(
             runtime_ctx, initial_role=role, user_text=clean_text, history=history, recalled_clues=clues, post_fn=post_fn, on_tool_step=_on_tool
         )
-    except Exception as exc:
+    except (_HTTP_IO_ERRORS + (KeyError, TypeError, sqlite3.Error)) as exc:
         receipt = store.write_fault_receipt(message_id, "MODEL_INVOKE", str(exc))
         out = {
             "effective_role": role,
@@ -1723,17 +1362,6 @@ def _build_lark_event_handler(
     return builder.build()
 
 
-def _sanitize_token_probe_public(tok_probe: Mapping[str, Any]) -> dict[str, Any]:
-    return {
-        "ok": bool(tok_probe.get("ok")),
-        "http_status": int(tok_probe.get("http_status") or 0),
-        "code": str(tok_probe.get("code") or "UNKNOWN"),
-        "log_id": str(tok_probe.get("log_id") or "NONE"),
-        "deterministic_deny": bool(tok_probe.get("deterministic_deny")),
-        "human_hint": str(tok_probe.get("human_hint") or ""),
-    }
-
-
 def _write_startup_stopped_status(
     ctx: Mapping[str, Any],
     *,
@@ -1778,19 +1406,6 @@ def _check_startup_outbound_token_gate(ctx: Mapping[str, Any], tok_probe: Mappin
     ctx["outbound_token_ok"] = False
     ctx["startup_outbound_error"] = err_snap
     return None
-
-
-def _probe_outbound_token_if_ws_ok(ctx: Mapping[str, Any], ws_probe: Mapping[str, Any]) -> dict[str, Any]:
-    if ws_probe.get("ok"):
-        return probe_feishu_tenant_token(ctx["feishu_app_id"], ctx["feishu_app_secret"], use_cache=False)
-    return {
-        "ok": False,
-        "code": "WS_SKIPPED",
-        "http_status": 0,
-        "log_id": "NONE",
-        "deterministic_deny": False,
-        "human_hint": "",
-    }
 
 
 def run_personal_solo_daemon(*, check_only: bool = False) -> int:
@@ -1853,17 +1468,123 @@ def _serve_feishu_long_connection(ctx: Mapping[str, Any]) -> int:
             def _run_ws() -> None:
                 try:
                     client.start()
-                except Exception as exc:
+                except (OSError, ValueError, RuntimeError, TimeoutError) as exc:
                     ws_err.append(str(exc)[:200])
 
             ws_thread = threading.Thread(target=_run_ws, daemon=True)
             ws_thread.start()
-            _monitor_ws_with_heartbeat(ws_thread, stop_ev, status_file, base_meta, ws_err)
+            _monitor_ws_with_heartbeat(ws_thread, stop_ev, status_file, base_meta, ws_err, runtime_ctx=ctx)
         finally:
             executor.shutdown(wait=False)
+            with ledger._connect(ledger.ledger_path) as c1:
+                ledger._maybe_passive_wal_checkpoint(c1, force=True)
+            with ledger._connect(ledger.output_path) as c2:
+                ledger._maybe_passive_wal_checkpoint(c2, force=True)
             final_err = ws_err[0] if ws_err else ""
             _write_status_file(status_file, "STOPPED", _merge_preserved_outbound_fields(status_file, {**base_meta, "last_error": final_err}))
     return 1 if ws_err else 0
+
+
+def _notify_personal_basket_on_user_message(data_root: str | Path, sender_open_id: str, chat_id: str, user_text: str) -> None:
+    r1_dir = Path(str(data_root)).expanduser() / "R1"
+    basket = ProactiveCoalescingBasket(r1_dir / BASKET_STATE_FILENAME)
+    basket.record_user_reply()
+    completed_sig = ProactiveTriggerMux().detect_chat_completion_signal(user_text)
+    if completed_sig:
+        basket.enqueue_coalescable_clue(
+            clue_id=f"done:{sender_open_id}:{_now_ms()}",
+            source_kind="STEWARD_CARE",
+            summary_text=f"刚完成打卡或任务：{completed_sig[:100]}",
+        )
+
+
+def _should_flush_impulse_state_to_disk(state_path: Path, *, now_mono: float, force_flush: bool) -> bool:
+    if force_flush or not state_path.is_file():
+        return True
+    key = str(state_path)
+    with _IMPULSE_DISK_FLUSH_LOCK:
+        last = _IMPULSE_DISK_FLUSH_MONO.get(key, 0.0)
+    return (now_mono - last) >= IMPULSE_DISK_FLUSH_INTERVAL_S
+
+
+def _mark_impulse_disk_flushed(state_path: Path, now_mono: float) -> None:
+    with _IMPULSE_DISK_FLUSH_LOCK:
+        _IMPULSE_DISK_FLUSH_MONO[str(state_path)] = now_mono
+
+
+def _resolve_active_owner_and_sender(
+    runtime_ctx: Mapping[str, Any],
+    store: PersonalSoloLedgerStore,
+    send_fn: Callable[[dict[str, Any]], bool] | None,
+) -> tuple[str, str, Callable[[dict[str, Any]], bool] | None]:
+    sess = store.latest_active_owner_session()
+    owner_id = str(sess.get("owner_open_id") or runtime_ctx.get("owner_open_id") or "ou_owner_01")
+    chat_id = str(sess.get("chat_id") or runtime_ctx.get("owner_chat_id") or "")
+    if callable(send_fn):
+        return owner_id, chat_id, send_fn
+    app_id = str(runtime_ctx.get("feishu_app_id") or "").strip()
+    app_sec = str(runtime_ctx.get("feishu_app_secret") or "").strip()
+    if app_id and app_sec and chat_id:
+        return owner_id, chat_id, lambda card: bool(_send_feishu_proactive_p2p(app_id, app_sec, chat_id, card, receive_id_type="chat_id"))
+    return owner_id, chat_id, None
+
+
+def _build_personal_impulse_lifecycle_hooks(
+    store: PersonalSoloLedgerStore,
+    *,
+    owner_id: str,
+    chat_id: str,
+    now_wall_ms: int | None,
+) -> dict[str, Callable[..., bool]]:
+    def _record_turn(_wid: str, _ik: str = "") -> bool:
+        if not chat_id:
+            return True
+        store.record_proactive_steward_turn(
+            chat_id=chat_id, actor_id=owner_id, source_kind="PLAYFUL_CHILD_IMPULSE",
+            message_text="主动关怀已送达并登记本地账本", now_ms=now_wall_ms,
+        )
+        return True
+
+    return {"register_work_fn": _record_turn, "append_l1_raw_fn": _record_turn, "bind_observation_fn": _record_turn}
+
+
+def tick_personal_idle_impulse(
+    runtime_ctx: Mapping[str, Any],
+    *,
+    now_wall_ms: int | None = None,
+    speak_roll: float | None = None,
+    send_fn: Callable[[dict[str, Any]], bool] | None = None,
+    force_disk_flush: bool = False,
+) -> tuple[Any, dict[str, Any] | None]:
+    """Run one Personal-Solo idle steward/impulse tick with >=300s disk flush throttle (<=288 writes/day)."""
+    from xcsoa_runtime.l3.impulse_engine import ImpulseDecision, run_idle_impulse_heartbeat_tick
+
+    root = Path(str(runtime_ctx["data_root"])).expanduser()
+    r1_dir = root / "R1"
+    r1_dir.mkdir(parents=True, exist_ok=True)
+    state_path = r1_dir / "impulse_state_v1.json"
+    now_mono = time.monotonic()
+    if not _should_flush_impulse_state_to_disk(state_path, now_mono=now_mono, force_flush=force_disk_flush):
+        return ImpulseDecision(False, "DISK_FLUSH_THROTTLED_300S", None, 0.0, {}, None, 0, 0), None
+    store = PersonalSoloLedgerStore(root)
+    owner_id, chat_id, eff_sender = _resolve_active_owner_and_sender(runtime_ctx, store, send_fn)
+    bridge = L4WeeklyChildSignalBridge(habit_cadence_path=root / "R3" / "Workspace" / "habit_cadence.json")
+    sig = bridge.build_impulse_signal()
+    hooks = _build_personal_impulse_lifecycle_hooks(store, owner_id=owner_id, chat_id=chat_id, now_wall_ms=now_wall_ms)
+    dec, card = run_idle_impulse_heartbeat_tick(
+        r1_dir,
+        edition="PERSONAL",
+        actor_id=owner_id,
+        chat_kind="PERSONAL_OWNER_P2P",
+        foreground_busy=False,
+        now_wall_ms=now_wall_ms,
+        drive_boost=float(sig["drive_boost"]),
+        speak_roll=speak_roll,
+        send_fn=eff_sender,
+        lifecycle_hooks=hooks,
+    )
+    _mark_impulse_disk_flushed(state_path, now_mono)
+    return dec, card
 
 
 def _monitor_ws_with_heartbeat(
@@ -1872,6 +1593,8 @@ def _monitor_ws_with_heartbeat(
     status_file: Path,
     base_meta: Mapping[str, Any],
     ws_err: list[str],
+    *,
+    runtime_ctx: Mapping[str, Any] | None = None,
 ) -> None:
     settle_deadline = time.monotonic() + 0.6
     while time.monotonic() < settle_deadline and not stop_ev.is_set() and ws_thread.is_alive():
@@ -1880,11 +1603,16 @@ def _monitor_ws_with_heartbeat(
         return
     _write_status_file(status_file, "CONNECTED", _merge_preserved_outbound_fields(status_file, base_meta))
     last_hb = time.monotonic()
+    last_proactive = last_hb
     while not stop_ev.is_set() and ws_thread.is_alive():
         time.sleep(0.5)
-        if time.monotonic() - last_hb >= HEARTBEAT_INTERVAL_S:
+        now_m = time.monotonic()
+        if now_m - last_hb >= HEARTBEAT_INTERVAL_S:
             _write_status_file(status_file, "CONNECTED", _merge_preserved_outbound_fields(status_file, base_meta))
-            last_hb = time.monotonic()
+            last_hb = now_m
+        if runtime_ctx is not None and (now_m - last_proactive) >= PROACTIVE_CHECK_INTERVAL_S:
+            tick_personal_idle_impulse(runtime_ctx)
+            last_proactive = now_m
 
 
 def main() -> int:

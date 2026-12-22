@@ -4,6 +4,7 @@
 // Hard invariants: zero branch chains, zero Emoji, zero honorifics, hard blocks :8000 and :1234.
 
 import AppKit
+import CoreFoundation
 import Darwin
 import Foundation
 import WebKit
@@ -12,9 +13,9 @@ private let FORBIDDEN_PORTS: Set<Int> = [8000, 1234]
 private let DEFAULT_PERSONAL_ASSET_PORT: UInt16 = 48776
 private let DEFAULT_PERSONAL_EMBEDDING_PORT: Int = 11234
 private let DEFAULT_PERSONAL_KEYCHAIN_SERVICE = "ai.xuanwu.personal.credentials"
-private let BUILTIN_APP_VERSION = "1.0.1"
-private let PERSONAL_VERSION_STR = "1.0.1-personal-solo"
-private let LOCAL_ASSET_CSP = "default-src 'self' http://127.0.0.1:48776 http://127.0.0.1:11234 ipc: http://ipc.localhost tauri: data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' http://127.0.0.1:48776 data: blob:; media-src 'self' http://127.0.0.1:48776 data: blob:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:48776 http://127.0.0.1:11234 ipc: http://ipc.localhost"
+private let BUILTIN_APP_VERSION = "1.0.3"
+private let PERSONAL_VERSION_STR = "1.0.3-personal-solo"
+private let LOCAL_ASSET_CSP = "frame-ancestors 'none'; frame-src 'none'; child-src 'none'; object-src 'none'; default-src 'self' http://127.0.0.1:48776 http://127.0.0.1:11234 ipc: http://ipc.localhost tauri: data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' http://127.0.0.1:48776 data: blob:; media-src 'self' http://127.0.0.1:48776 data: blob:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:48776 http://127.0.0.1:11234 ipc: http://ipc.localhost"
 
 private let ASSET_MIME_TABLE: [String: String] = [
     "html": "text/html; charset=utf-8",
@@ -59,7 +60,7 @@ private let TAURI_POLYFILL_JS = """
       return new Promise(function(resolve, reject) {
         const id = ++seq;
         pending.set(id, { resolve: resolve, reject: reject });
-        window.webkit.messageHandlers.xuanwuIpc.postMessage({ id: id, cmd: String(cmd || ''), args: args || {} });
+        window.webkit.messageHandlers.xuanwuIpc.postMessage({ id: id, page: window.__XUANWU_PAGE__?.id, cmd: String(cmd || ''), args: args || {} });
       });
     }
   });
@@ -137,17 +138,25 @@ private func isPidAlive(_ pid: pid_t) -> Bool {
     return Darwin.kill(pid, 0) == 0
 }
 
-private func reapProcessGroup(_ pid: pid_t) {
-    if pid <= 0 { return }
+private func requestGroupTermination(_ pid: pid_t) {
     _ = Darwin.killpg(pid, SIGTERM)
     _ = Darwin.kill(pid, SIGTERM)
+}
+
+private func forceGroupTermination(_ pid: pid_t) {
+    _ = Darwin.killpg(pid, SIGKILL)
+    _ = Darwin.kill(pid, SIGKILL)
+}
+
+private func reapProcessGroup(_ pid: pid_t) {
+    if pid <= 0 { return }
+    requestGroupTermination(pid)
     let deadline = Date().addingTimeInterval(2.5)
     while isPidAlive(pid) && Date() < deadline {
         usleep(60_000)
     }
     if isPidAlive(pid) {
-        _ = Darwin.killpg(pid, SIGKILL)
-        _ = Darwin.kill(pid, SIGKILL)
+        forceGroupTermination(pid)
         var status: Int32 = 0
         _ = Darwin.waitpid(pid, &status, WNOHANG)
     }
@@ -601,14 +610,74 @@ final class PersonalDaemonSupervisor {
         return (pyBin, pythonPath)
     }
 
-    func restartWithCurrentOverlay(resourceDir: URL?, feishuWs: PersonalFeishuWsSupervisor?) {
+    private func childExit(_ pid: pid_t) -> Bool? {
+        var status: Int32 = 0
+        let actual = Darwin.waitpid(pid, &status, WNOHANG)
+        if actual == 0 { return false }
+        guard actual == pid else { return nil }
+        return true
+    }
+
+    private func awaitUpdateExit(_ pid: pid_t, seconds: Double) -> Bool? {
+        let deadline = ProcessInfo.processInfo.systemUptime + seconds
+        repeat {
+            guard let exited = childExit(pid) else { return nil }
+            if exited { return true }
+            usleep(60_000)
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        return childExit(pid)
+    }
+
+    private func stopUpdateChild(_ pid: pid_t) -> String? {
+        guard let stopped = childExit(pid) else { return nil }
+        if stopped { return "already_exited" }
+        requestGroupTermination(pid)
+        guard let exited = awaitUpdateExit(pid, seconds: 2.5) else { return nil }
+        if exited { return "exit_confirmed" }
+        return forceUpdateExit(pid)
+    }
+
+    private func forceUpdateExit(_ pid: pid_t) -> String? {
+        guard let stopped = childExit(pid) else { return nil }
+        if stopped { return "exit_confirmed" }
+        forceGroupTermination(pid)
+        guard awaitUpdateExit(pid, seconds: 2.5) == true else { return nil }
+        return "exit_confirmed"
+    }
+
+    func updateIdentity() -> (pid_t, String) {
         lock.lock()
-        let prevAppId = activeAppId
-        lock.unlock()
-        stop()
-        if !prevAppId.isEmpty {
-            _ = startIfConfigured(resourceDir: resourceDir, appId: prevAppId, feishuWs: feishuWs)
+        defer { lock.unlock() }
+        return (childPid, activeAppId)
+    }
+
+    func pauseForUpdate(pid: pid_t, owner: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard childPid == pid, activeAppId == owner else { return nil }
+        return pauseOwnedChild(pid, owner)
+    }
+
+    private func pauseOwnedChild(_ pid: pid_t, _ owner: String) -> String? {
+        if pid == 0 && owner.isEmpty { return "not_running" }
+        guard pid > 0, !owner.isEmpty, let receipt = stopUpdateChild(pid) else { return nil }
+        childPid = 0
+        activeAppId = ""
+        return receipt
+    }
+
+    func recoveryState(_ owner: String, _ pid: pid_t) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        guard pid > 0, childPid == pid, activeAppId == owner, let exited = childExit(pid) else {
+            return "exit_unconfirmed"
         }
+        if exited {
+            childPid = 0
+            activeAppId = ""
+            return "restart_failed"
+        }
+        return "running"
     }
 
     func startIfConfigured(resourceDir: URL?, appId: String, feishuWs: PersonalFeishuWsSupervisor?) -> Bool {
@@ -696,6 +765,7 @@ final class PersonalDaemonSupervisor {
 
 final class XuanwuPersonalIpcRouter: NSObject, WKScriptMessageHandler {
     weak var webView: WKWebView?
+    weak var mainWindow: NSWindow?
     weak var assetServer: LocalBundleAssetServer?
     let embeddingSupervisor: PersonalEmbeddingSupervisor
     let feishuWsSupervisor: PersonalFeishuWsSupervisor
@@ -902,18 +972,7 @@ final class XuanwuPersonalIpcRouter: NSObject, WKScriptMessageHandler {
                 }
             }
         }
-        clearDirChildrenSafe(dataDir.appendingPathComponent("locks"))
-        let ptrUrl = dataDir.appendingPathComponent("releases/active_release.json")
-        if FileManager.default.fileExists(atPath: ptrUrl.path) {
-            quarantineStaleOverlayPointer(dataDir: dataDir, ptrUrl: ptrUrl)
-        }
-        let marker = dataDir.appendingPathComponent("config/onboarding_completed.json")
-        if FileManager.default.fileExists(atPath: marker.path) {
-            let bak = dataDir.appendingPathComponent("config/onboarding_completed.reset.bak")
-            try? FileManager.default.removeItem(at: bak)
-            try? FileManager.default.moveItem(at: marker, to: bak)
-        }
-        return ["ok": true, "mode": mode, "builtin_version": BUILTIN_APP_VERSION, "fallback": "NATIVE_SWIFT_CLEANER"]
+        return ["ok": false, "reason": "RESET_FAILED"]
     }
 
     private func queryPersonalReadonlyIndexer(route: String) -> Any? {
@@ -945,21 +1004,24 @@ final class XuanwuPersonalIpcRouter: NSObject, WKScriptMessageHandler {
         return try? JSONSerialization.jsonObject(with: outData)
     }
 
-    private func handleSelfCheck(_ params: [String: Any]) -> [String: Any] {
-        let dataDir = resolvePersonalDataDir()
-        let cfgDir = dataDir.appendingPathComponent("config")
-        let lockDir = dataDir.appendingPathComponent("locks")
-        try? FileManager.default.createDirectory(at: cfgDir, withIntermediateDirectories: true)
-        try? FileManager.default.createDirectory(at: lockDir, withIntermediateDirectories: true)
+    private func probePaths(_ config: URL, _ locks: URL) -> Bool {
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: config, withIntermediateDirectories: true)
+            try fm.createDirectory(at: locks, withIntermediateDirectories: true)
+            let probe = config.appendingPathComponent(".write_probe")
+            let tmp = config.appendingPathComponent(UUID().uuidString)
+            try Data("probe".utf8).write(to: tmp, options: .withoutOverwriting)
+            defer { try? fm.removeItem(at: tmp) }
+            try fm.moveItem(at: tmp, to: probe)
+            try fm.removeItem(at: probe)
+            return true
+        } catch {
+            return false
+        }
+    }
 
-        let emb = embeddingSupervisor.probeHealth(timeoutSec: 4.0)
-        let embOk = (emb["ok"] as? Bool) ?? false
-        let modelUrl = strParam(params, "model_base_url")
-        let isProtected = modelUrl.contains(":8000") || modelUrl.contains(":1234")
-        let modelOk = !modelUrl.isEmpty
-        let appId = strParam(params, "feishu_app_id")
-        let appSecret = readKeychainSecret("feishu_app_secret")
-
+    private func existingFeishuConnection(_ appId: String) -> Bool {
         var feishuOk = false
         if daemonSupervisor.isRunningFor(appId: appId) {
             let (readyNow, _) = daemonSupervisor.waitForDaemonConnected(
@@ -972,13 +1034,22 @@ final class XuanwuPersonalIpcRouter: NSObject, WKScriptMessageHandler {
         if !feishuOk && daemonSupervisor.resolveBundledPythonAndSrc(resourceDir: Bundle.main.resourceURL) == nil {
             feishuOk = feishuWsSupervisor.isConnectedFor(appId: appId)
         }
+        return feishuOk
+    }
+
+    private func selfCheckFeishu(_ appId: String, _ appSecret: String) -> (Bool, String) {
+        var feishuOk = existingFeishuConnection(appId)
         var feishuStatusText = feishuOk ? "飞书网关长连接已在线" : (appId.isEmpty || appSecret.isEmpty ? "尚未配置飞书应用凭证" : "尚未建立飞书长连接")
         if !feishuOk && !appId.isEmpty && !appSecret.isEmpty {
             let liveHs = handleFeishuHandshake(["feishu_app_id": appId])
             feishuOk = (liveHs["ok"] as? Bool) ?? false
             feishuStatusText = feishuOk ? "飞书网关长连接已在线" : String(describing: liveHs["message"] ?? "飞书网关握手失败")
         }
-        let allOk = embOk && modelOk && feishuOk
+        return (feishuOk, feishuStatusText)
+    }
+
+    private func saveCheckMarker(_ allOk: Bool, _ cfgDir: URL) -> Bool {
+        var markerOk = false
 
         if allOk {
             let doneUrl = cfgDir.appendingPathComponent("onboarding_completed.json")
@@ -989,13 +1060,33 @@ final class XuanwuPersonalIpcRouter: NSObject, WKScriptMessageHandler {
                 "completed_at": ISO8601DateFormatter().string(from: Date())
             ]
             if let d = try? JSONSerialization.data(withJSONObject: marker, options: [.prettyPrinted, .sortedKeys]) {
-                try? d.write(to: doneUrl, options: .atomic)
+                markerOk = (try? d.write(to: doneUrl, options: .atomic)) != nil && (try? Data(contentsOf: doneUrl)) == d
             }
         }
+        return markerOk
+    }
+
+    private func handleSelfCheck(_ params: [String: Any]) -> [String: Any] {
+        let dataDir = resolvePersonalDataDir()
+        let cfgDir = dataDir.appendingPathComponent("config")
+        let pathsOk = probePaths(cfgDir, dataDir.appendingPathComponent("locks"))
+        let emb = embeddingSupervisor.probeHealth(timeoutSec: 4.0)
+        let embOk = (emb["ok"] as? Bool) ?? false
+        let modelUrl = strParam(params, "model_base_url")
+        let isProtected = modelUrl.contains(":8000") || modelUrl.contains(":1234")
+        let modelOk = !modelUrl.isEmpty
+        let appId = strParam(params, "feishu_app_id")
+        let appSecret = readKeychainSecret("feishu_app_secret")
+
+        let (feishuOk, feishuStatusText) = selfCheckFeishu(appId, appSecret)
+        let allOk = pathsOk && embOk && modelOk && feishuOk
+        let markerOk = saveCheckMarker(allOk, cfgDir)
         return [
-            "ok": allOk,
+            "ok": allOk && markerOk,
+            "marker_ok": markerOk,
+            "marker_write_error": allOk && !markerOk ? "MARKER_WRITE_FAILED" : "",
             "steps": [
-                "1_paths_and_single_instance": ["ok": true, "data_root": dataDir.path],
+                "1_paths_and_single_instance": ["ok": pathsOk, "error": pathsOk ? "" : "PATH_PROBE_FAILED"],
                 "2_embedding_768d": emb,
                 "3_primary_model": [
                     "ok": modelOk,
@@ -1011,38 +1102,124 @@ final class XuanwuPersonalIpcRouter: NSObject, WKScriptMessageHandler {
         ]
     }
 
+    // Generated from host_commands_v1.json. The build checks this projection byte-for-value.
+    private static let hostSchema = #"{"schema":1,"window":"main","frame":"main","host":"127.0.0.1","port":"active_listener","navigation":["/index.html"],"ipc":["/index.html"],"unknown":"reject","commands":[{"key":"readonlyGet","name":"xuanwu_readonly_get","permission":"allow-xuanwu-readonly-get","args":{"route":"string","params":"object?"},"success":"route","failure":["reject","object.ok=false"],"handler":"xuanwu_readonly_get","effect":"route"},{"key":"keychainGet","name":"xuanwu_keychain_get","permission":"allow-xuanwu-keychain-get","args":{"service":"string","account":"string"},"success":"string","failure":["reject","empty_string"],"handler":"xuanwu_keychain_get","effect":"read"},{"key":"keychainSet","name":"xuanwu_keychain_set","permission":"allow-xuanwu-keychain-set","args":{"service":"string","account":"string","value":"string"},"success":"true","failure":["reject","false"],"handler":"xuanwu_keychain_set","effect":"write"},{"key":"keychainDelete","name":"xuanwu_keychain_delete","permission":"allow-xuanwu-keychain-delete","args":{"service":"string","account":"string"},"success":"true","failure":["reject","false"],"handler":"xuanwu_keychain_delete","effect":"write"},{"key":"exportFile","name":"xuanwu_export_file","permission":"allow-xuanwu-export-file","args":{"filename":"string","content":"string","mime":"string?"},"success":"object","failure":["reject","object.ok=false"],"handler":"xuanwu_export_file","effect":"write"},{"key":"subscribeLiveState","name":"xuanwu_live_state_subscribe","permission":"allow-xuanwu-live-state-subscribe","args":{"params":"object?"},"success":"object","failure":["reject","object.ok=false"],"handler":"xuanwu_live_state_subscribe","effect":"read"},{"key":"updaterCheck","name":"xuanwu_updater_check","permission":"allow-xuanwu-updater-check","args":{"payload":"object"},"success":"object","failure":["reject","object.ok=false"],"handler":"xuanwu_updater_check","effect":"read"},{"key":"updaterApplyFast","name":"xuanwu_updater_apply_fast","permission":"allow-xuanwu-updater-apply-fast","args":{"payload":"object"},"success":"object","failure":["reject","object.ok=false"],"handler":"xuanwu_updater_apply_fast","effect":"write"},{"key":"updaterRollback","name":"xuanwu_updater_rollback","permission":"allow-xuanwu-updater-rollback","args":{"payload":"object"},"success":"object","failure":["reject","object.ok=false"],"handler":"xuanwu_updater_rollback","effect":"write"},{"key":"memoryMdSaveUserEdit","name":"xuanwu_memory_md_save_user_edit","permission":"allow-xuanwu-memory-md-save-user-edit","args":{"payload":"object"},"success":"object","failure":["reject","object.ok=false"],"handler":"xuanwu_memory_md_save_user_edit","effect":"write"}],"routes":[{"key":"liveCursor","path":"/api/readonly/live-cursor","effect":"read","handler":"bridge_or_index"},{"key":"dialogueState","path":"/api/readonly/dialogue-state","effect":"read","handler":"bridge_or_index"},{"key":"memoryState","path":"/api/readonly/memory-state","effect":"read","handler":"bridge_or_index"},{"key":"taskState","path":"/api/readonly/task-state","effect":"read","handler":"bridge_or_index"},{"key":"skillState","path":"/api/readonly/skill-state","effect":"read","handler":"bridge_or_index"},{"key":"observeState","path":"/api/readonly/observe-state","effect":"read","handler":"bridge_or_index"},{"key":"connectState","path":"/api/readonly/connect-state","effect":"read","handler":"bridge_or_index"},{"key":"weeklyReportState","path":"/api/readonly/weekly-report-state","effect":"read","handler":"bridge_or_index"},{"key":"fltLineage","path":"/api/readonly/flt-lineage","effect":"read","handler":"bridge_or_index"},{"key":"weeklyHtmlLive","path":"/api/bridge/v1/workspace/weekly-html/live","effect":"read","handler":"bridge_or_index"},{"key":"weeklyLiveStateSse","path":"/api/bridge/v1/reports/live-state","effect":"read","handler":"bridge_or_index"},{"key":"updaterStatus","path":"/api/bridge/v1/system/update/status","effect":"read","handler":"native"},{"key":"modelRoutePresets","path":"/api/bridge/v1/system/model-routes/presets","effect":"read","handler":"bridge_or_index"},{"key":"personalEmbeddingHealth","path":"/api/personal/embedding-health","effect":"read","handler":"native"},{"key":"personalSaveOnboarding","path":"/api/personal/onboarding-save","effect":"write","handler":"native"},{"key":"personalFeishuHandshake","path":"/api/personal/feishu-handshake","effect":"control","handler":"native"},{"key":"personalSelfCheck","path":"/api/personal/selfcheck","effect":"control","handler":"native"},{"key":"personalOnboardingState","path":"/api/personal/onboarding-state","effect":"read","handler":"native"},{"key":"personalResetCache","path":"/api/personal/reset-cache","effect":"control","handler":"native","params":{"mode":"reset-keep-ledger"}}],"envelope":{"reject":"IPC rejected, invalid arguments, unknown command or route, or untrusted origin","object":"ok=true on success, ok=false on failure","route":"native returns a business object, bridge returns the original object or array; no fabricated response","failure":"ok=false and reason or cancelled for business failures","optional":"type? may be omitted","request":"transport.ok records delivery, data.ok records native business outcome"},"credentials":{"service":"ai.xuanwu.personal.credentials","accounts":["feishu_app_secret","model_api_key"]},"transport_origin":"http://127.0.0.1:<bound_port>","aliases":{"personalResetEnv":"personalResetCache"},"route_effect_table":{"READ_ROUTES":["liveCursor","dialogueState","memoryState","taskState","skillState","observeState","connectState","weeklyReportState","fltLineage","weeklyHtmlLive","weeklyLiveStateSse","updaterStatus","modelRoutePresets","personalEmbeddingHealth","personalOnboardingState"],"MUTATE_MAIN_WINDOW_ROUTES":["personalSaveOnboarding","personalFeishuHandshake","personalSelfCheck","personalResetCache"]}}"#
+    private static let contract: [String: Any] = {
+        let raw = Data(hostSchema.utf8)
+        return (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any] ?? [:]
+    }()
+    private static let commandArgs: [String: [String: String]] = {
+        let commands = contract["commands"] as? [[String: Any]] ?? []
+        return Dictionary(uniqueKeysWithValues: commands.compactMap { row -> (String, [String: String])? in
+            guard let name = row["name"] as? String, let args = row["args"] as? [String: String],
+                  row["handler"] as? String == name else { return nil }
+            return (name, args)
+        })
+    }()
+
+    private static func routeEntry(_ path: String) -> [String: Any]? {
+        let routes = contract["routes"] as? [[String: Any]] ?? []
+        guard let row = routes.first(where: { $0["path"] as? String == path }),
+              let table = contract["route_effect_table"] as? [String: [String]],
+              let key = row["key"] as? String else { return nil }
+        let read = table["READ_ROUTES"]?.contains(key) == true
+        let change = table["MUTATE_MAIN_WINDOW_ROUTES"]?.contains(key) == true
+        guard read != change, read == (row["effect"] as? String == "read") else { return nil }
+        return row
+    }
+
+    private var pageID = ""
+    private var nextRequest = 0
+    private var requests = [Int: (String, Int)]()
+
+    func invalidatePage() {
+        pageID = ""
+        requests.removeAll()
+    }
+
+    func bindPage(_ view: WKWebView) {
+        guard view === webView, let host = view.window, host.contentView === view,
+              mainWindow == nil || host === mainWindow, assetServer?.ownsDocument(view.url) == true,
+              let href = view.url?.absoluteString else { return }
+        invalidatePage()
+        mainWindow = host
+        pageID = UUID().uuidString
+        let js = "if(window===window.top && location.href==='\(href)'){window.__XUANWU_PAGE__=Object.freeze({id:'\(pageID)',href:'\(href)'});window.dispatchEvent(new Event('xuanwu-page-ready'))}"
+        view.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private func ownsRequest(_ id: Int) -> Bool {
+        !pageID.isEmpty && mainWindow != nil && webView?.window === mainWindow
+            && requests[id]?.0 == pageID && assetServer?.ownsDocument(webView?.url) == true
+    }
+
+    private func beginRequest(_ body: [String: Any]) -> Int? {
+        guard !pageID.isEmpty, body["page"] as? String == pageID, let remote = body["id"] as? Int,
+              exactMillis(body["id"]) == Int64(remote), !requests.values.contains(where: { $0.1 == remote }) else { return nil }
+        nextRequest += 1
+        requests[nextRequest] = (pageID, remote)
+        return nextRequest
+    }
+
+    private func validArgument(_ value: Any?, kind: String) -> Bool {
+        guard let value = value else { return kind.hasSuffix("?") }
+        if kind.hasPrefix("string") { return value is String }
+        return value is [String: Any]
+    }
+
+    private func validHostArgs(_ command: String, _ args: [String: Any]) -> Bool {
+        guard let fields = Self.commandArgs[command],
+              args.keys.allSatisfy({ fields[$0] != nil }),
+              fields.allSatisfy({ validArgument(args[$0.key], kind: $0.value) }) else { return false }
+        if fields["account"] != nil {
+            return args["service"] as? String == DEFAULT_PERSONAL_KEYCHAIN_SERVICE
+                && ["model_api_key", "feishu_app_secret"].contains(args["account"] as? String ?? "")
+        }
+        return true
+    }
+
+    private func resetFromHost(_ params: [String: Any]) -> Any {
+        guard params["mode"] as? String == "reset-keep-ledger" else {
+            return ["ok": false, "reason": "INVALID_RESET_MODE"]
+        }
+        return handleResetCache(params)
+    }
+
     private func handleReadonlyGet(_ args: [String: Any]) -> Any {
         let route = String(describing: args["route"] ?? "")
-        if route.contains(":8000") || route.contains(":1234") {
-            return ["ok": false, "reason": "FORBIDDEN_RESIDENT_PORT"]
-        }
         let params = (args["params"] as? [String: Any]) ?? [:]
+        guard let row = Self.routeEntry(route) else { return ["ok": false, "reason": "UNKNOWN_ROUTE"] }
+        return routeResponse(row, route, params)
+    }
+
+    private func nativeReceipt(_ result: Any) -> Any {
+        guard let row = result as? [String: Any], row["ok"] != nil, validRouteResult(row) else {
+            return ["ok": false, "reason": "INVALID_HOST_RESPONSE"]
+        }
+        return row
+    }
+
+    private func routeResponse(_ row: [String: Any], _ route: String, _ params: [String: Any]) -> Any {
         let personalRoutes: [String: ([String: Any]) -> Any] = [
             "/api/personal/embedding-health": { _ in self.embeddingSupervisor.probeHealth(timeoutSec: 3.5) },
             "/api/personal/onboarding-save": { self.handleSaveOnboarding($0) },
             "/api/personal/feishu-handshake": { self.handleFeishuHandshake($0) },
             "/api/personal/selfcheck": { self.handleSelfCheck($0) },
             "/api/personal/onboarding-state": { _ in self.handleOnboardingState() },
-            "/api/personal/reset-cache": { self.handleResetCache($0) },
+            "/api/personal/reset-cache": { self.resetFromHost($0) },
             "/api/bridge/v1/system/update/status": { _ in self.runPersonalUpdaterCli(action: "status", payload: [:]) }
         ]
-        if let handler = personalRoutes[route] {
-            return handler(params)
+        if row["handler"] as? String == "native", let handler = personalRoutes[route] {
+            return nativeReceipt(handler(params))
         }
+        guard row["handler"] as? String == "bridge_or_index" else { return ["ok": false, "reason": "UNKNOWN_ROUTE"] }
         if let ro = syncHttpJson(port: readonlyPort(), method: "GET", pathAndQuery: route + buildQuery(params), bodyObj: nil) {
             return ro
         }
         if let indexed = queryPersonalReadonlyIndexer(route: route) {
             return indexed
         }
-        return [
-            "ok": true,
-            "source": "PERSONAL_SOLO_NATIVE_FALLBACK",
-            "edition": "personal_solo",
-            "route": route,
-            "data_dir": resolvePersonalDataDir().path,
-            "version": PERSONAL_VERSION_STR
-        ]
+        return ["ok": false, "reason": "READONLY_UNAVAILABLE"]
     }
 
     private func runSecurity(_ toolArgs: [String]) -> (Int32, String) {
@@ -1052,9 +1229,9 @@ final class XuanwuPersonalIpcRouter: NSObject, WKScriptMessageHandler {
         let pipe = Pipe()
         proc.standardOutput = pipe
         proc.standardError = Pipe()
-        try? proc.run()
-        proc.waitUntilExit()
+        do { try proc.run() } catch { return (-1, "") }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
         let out = (String(data: data, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return (proc.terminationStatus, out)
     }
@@ -1070,17 +1247,18 @@ final class XuanwuPersonalIpcRouter: NSObject, WKScriptMessageHandler {
         guard resp == .OK, let targetUrl = panel.url else {
             return ["ok": false, "cancelled": true, "filename": cleanName]
         }
-        try? content.write(to: targetUrl, atomically: true, encoding: .utf8)
+        do { try content.write(to: targetUrl, atomically: true, encoding: .utf8) }
+        catch { return ["ok": false, "reason": "EXPORT_FAILED"] }
         return ["ok": true, "channel": "TAURI_SAVE_DIALOG", "path": targetUrl.path, "bytes": content.utf8.count]
     }
 
-    private func runPersonalUpdaterCli(action: String, payload: [String: Any]) -> Any {
+    private func executeUpdater(action: String, payload: [String: Any]) -> [String: Any] {
         guard let (pyBin, pyPath) = daemonSupervisor.resolveBundledPythonAndSrc(resourceDir: Bundle.main.resourceURL) else {
             return ["ok": false, "reason": "UPDATER_RUNTIME_UNAVAILABLE", "message": "未找到内置便携运行时，无法执行热更操作"]
         }
         let bodyPayload = (payload["payload"] as? [String: Any]) ?? payload
-        if action == "apply-fast" || action == "rollback" {
-            daemonSupervisor.stop()
+        guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyPayload) else {
+            return ["ok": false, "reason": "UPDATER_IO_FAILED"]
         }
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: pyBin)
@@ -1093,31 +1271,371 @@ final class XuanwuPersonalIpcRouter: NSObject, WKScriptMessageHandler {
         let outPipe = Pipe()
         proc.standardInput = inPipe
         proc.standardOutput = outPipe
-        proc.standardError = Pipe()
+        proc.standardError = FileHandle.nullDevice
         do { try proc.run() } catch {
             return ["ok": false, "reason": "UPDATER_LAUNCH_FAILED", "message": "启动更新状态机失败"]
         }
-        let bodyData = (try? JSONSerialization.data(withJSONObject: bodyPayload)) ?? Data("{}".utf8)
-        inPipe.fileHandleForWriting.write(bodyData)
-        try? inPipe.fileHandleForWriting.close()
+        return readUpdate(proc, action: action, input: inPipe.fileHandleForWriting, body: bodyData,
+                          output: outPipe.fileHandleForReading)
+    }
+
+    private func sourceFailure(_ data: Data) -> Bool {
+        guard let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let ok = record["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID(), !ok.boolValue,
+              record["state"] as? String == "IDLE", let reason = record["reason"] as? String,
+              let active = record["active_tag"] as? String, record["previous_tag"] is String else { return false }
+        return !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !active.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func failedUpdateExit(_ proc: Process, action: String, sent: Bool, data: Data) -> [String: Any] {
+        if action == "check", sent, proc.terminationReason == .exit, proc.terminationStatus == 1, sourceFailure(data) {
+            return ["ok": false, "reason": "RELEASE_SOURCE_UNAVAILABLE", "exit": 1]
+        }
+        return ["ok": false, "reason": "UPDATER_EXIT_FAILED"]
+    }
+
+    private func readUpdate(_ proc: Process, action: String, input: FileHandle, body: Data, output: FileHandle) -> [String: Any] {
+        var sent = true
+        do { try input.write(contentsOf: body) } catch { sent = false }
+        try? input.close()
+        let data = output.readDataToEndOfFile()
         proc.waitUntilExit()
-        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-        guard let parsed = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] else {
-            return ["ok": false, "reason": "UPDATER_BAD_OUTPUT", "message": "更新状态机返回格式异常"]
+        guard proc.terminationReason == .exit, proc.terminationStatus == 0 else {
+            return failedUpdateExit(proc, action: action, sent: sent, data: data)
         }
-        let ok = (parsed["ok"] as? Bool) ?? false
-        let needsReload = (parsed["reload_required"] as? Bool) ?? false
-        if ok && needsReload {
-            let overlay = resolveActiveOverlayPaths()
-            assetServer?.setOverlayRoot(overlay.wwwDir)
-            DispatchQueue.global(qos: .userInitiated).async {
-                self.daemonSupervisor.restartWithCurrentOverlay(resourceDir: Bundle.main.resourceURL, feishuWs: self.feishuWsSupervisor)
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
-                self.webView?.reloadFromOrigin()
-            }
+        guard sent, let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let ok = parsed["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID() else {
+            return ["ok": false, "reason": "UPDATER_BAD_OUTPUT"]
         }
-        return parsed
+        return normalizeUpdate(parsed, ok.boolValue)
+    }
+
+    private func normalizeUpdate(_ value: [String: Any], _ success: Bool) -> [String: Any] {
+        if !success { return value }
+        let conflict = ["reason", "recovery", "error"].contains { value[$0] != nil }
+        if conflict || (value["exit"] != nil && exactMillis(value["exit"]) != 0) {
+            return ["ok": false, "reason": "UPDATER_BAD_OUTPUT"]
+        }
+        return value
+    }
+
+    private let updateLock = NSLock()
+
+    private func safeTarget(_ payload: [String: Any], root: URL) -> Bool {
+        guard let tag = payload["tag"] as? String, let digest = payload["expected_sha256"] as? String,
+              tag.range(of: #"\A[A-Za-z0-9][A-Za-z0-9._-]*\z"#, options: .regularExpression) != nil,
+              !tag.hasSuffix("."),
+              digest.range(of: #"\A[a-fA-F0-9]{64}\z"#, options: .regularExpression) != nil else { return false }
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: root.appendingPathComponent(tag).path)
+            return false
+        } catch CocoaError.fileReadNoSuchFile { return true }
+        catch { return false }
+    }
+
+    private func pointerBytes(_ url: URL) throws -> Data? {
+        do {
+            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard attrs[.type] as? FileAttributeType == .typeRegular else { throw CocoaError(.fileReadCorruptFile) }
+            return try Data(contentsOf: url)
+        } catch CocoaError.fileReadNoSuchFile { return nil }
+    }
+
+    private func readablePointer(_ data: Data?, excluding target: String) -> Bool {
+        guard FileManager.default.isReadableFile(atPath: resolvePersonalDataDir().path) else { return false }
+        guard let data = data else { return true }
+        guard let doc = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let tag = (doc["active_tag"] ?? doc["tag"] ?? doc["version"]) as? String,
+              !isOverlayTagStale(tag), tag.lowercased() != target.lowercased() else { return false }
+        return readableAsset(doc["www_dir"], "index.html", target)
+            && readableAsset(doc["src_dir"], "xcsoa_runtime/personal_solo_daemon.py", target)
+    }
+
+    private func readableAsset(_ raw: Any?, _ name: String, _ target: String) -> Bool {
+        guard let dir = raw as? String else { return false }
+        let url = URL(fileURLWithPath: dir).resolvingSymlinksInPath()
+        return !url.pathComponents.contains(where: { $0.lowercased() == target.lowercased() })
+            && FileManager.default.isReadableFile(atPath: url.appendingPathComponent(name).path)
+    }
+
+    private func restorePointer(_ old: Data?, at url: URL) -> Bool {
+        do {
+            if try pointerBytes(url) != old {
+                if let data = old { try data.write(to: url, options: .atomic) }
+                else { try FileManager.default.removeItem(at: url) }
+            }
+            return try pointerBytes(url) == old && readablePointer(old, excluding: "")
+        } catch { return false }
+    }
+
+    private struct ReleaseSnapshot {
+        let bytes: Data?
+        let version: String
+        let source: String
+        let pid: pid_t
+        let owner: String
+        let captured: Int64
+    }
+
+    private func milliseconds() -> Int64 {
+        Int64(Date().timeIntervalSince1970 * 1000)
+    }
+
+    private func launchSource(_ bytes: Data?) -> String? {
+        guard let (_, paths) = daemonSupervisor.resolveBundledPythonAndSrc(resourceDir: Bundle.main.resourceURL),
+              let first = paths.split(separator: ":").first else { return nil }
+        let path = URL(fileURLWithPath: String(first)).resolvingSymlinksInPath()
+        guard FileManager.default.isReadableFile(atPath: path.appendingPathComponent("xcsoa_runtime/personal_solo_daemon.py").path)
+            else { return nil }
+        guard let bytes = bytes else { return path.path }
+        let doc = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any]
+        guard let raw = doc?["src_dir"] as? String,
+              URL(fileURLWithPath: raw).resolvingSymlinksInPath() == path else { return nil }
+        return path.path
+    }
+
+    private func captureRelease(_ old: Data?) -> ReleaseSnapshot? {
+        guard let tag = releaseTag(old), !tag.isEmpty, let source = launchSource(old) else { return nil }
+        let (pid, owner) = daemonSupervisor.updateIdentity()
+        return ReleaseSnapshot(bytes: old, version: tag, source: source,
+                               pid: pid, owner: owner, captured: milliseconds())
+    }
+
+    private func recoveryHeartbeat(_ obj: [String: Any], owner: String, pid: pid_t, start: Int64, now: Int64) -> Bool {
+        guard obj["state"] as? String == "CONNECTED", obj["feishu_app_id"] as? String == owner,
+              pid > 0, exactMillis(obj["pid"]) == Int64(pid),
+              let beat = exactMillis(obj["heartbeat_ts_ms"]), let born = exactMillis(obj["started_at_ms"]),
+              let generation = obj["generation_id"] as? String else { return false }
+        let prefix = "gen-\(pid)-"
+        guard generation.hasPrefix(prefix), let stamp = Int64(generation.dropFirst(prefix.count)) else { return false }
+        return stamp >= start && stamp <= beat && born >= start && born <= beat
+            && beat > start && beat <= now && now - beat <= 15_000
+    }
+
+    private func exactMillis(_ value: Any?) -> Int64? {
+        guard let raw = value as? NSNumber, CFGetTypeID(raw) != CFBooleanGetTypeID() else { return nil }
+        return Int64(raw.stringValue)
+    }
+
+    private struct RecoveryBeat {
+        let generation: String
+        let born: Int64
+        let timestamp: Int64
+    }
+
+    private func advancingHeartbeat(_ obj: [String: Any], owner: String, pid: pid_t,
+                                    start: Int64, first: inout RecoveryBeat?) -> Bool {
+        guard recoveryHeartbeat(obj, owner: owner, pid: pid, start: start, now: milliseconds()),
+              let generation = obj["generation_id"] as? String,
+              let born = exactMillis(obj["started_at_ms"]),
+              let timestamp = exactMillis(obj["heartbeat_ts_ms"]) else { return false }
+        guard let prior = first else {
+            first = RecoveryBeat(generation: generation, born: born, timestamp: timestamp)
+            return false
+        }
+        return prior.generation == generation && prior.born == born && prior.timestamp < timestamp
+    }
+
+    private func awaitRecovery(_ owner: String, _ pid: pid_t, _ start: Int64,
+                               _ expected: ReleaseSnapshot, _ pointer: URL) -> String {
+        let status = resolvePersonalDataDir().appendingPathComponent("locks/personal_solo_daemon_status.json")
+        var first: RecoveryBeat?
+        let deadline = ProcessInfo.processInfo.systemUptime + 12
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            let state = daemonSupervisor.recoveryState(owner, pid)
+            guard state == "running" else { return state }
+            if let data = try? Data(contentsOf: status),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               advancingHeartbeat(obj, owner: owner, pid: pid, start: start, first: &first),
+               sameRelease(expected, pointer),
+               daemonSupervisor.recoveryState(owner, pid) == "running" { return "connected" }
+            usleep(250_000)
+        }
+        return stopGeneration(owner, pid, reason: "RECOVERY_HEARTBEAT_TIMEOUT")
+    }
+
+    private func sameRelease(_ expected: ReleaseSnapshot, _ url: URL) -> Bool {
+        do {
+            let bytes = try pointerBytes(url)
+            return bytes == expected.bytes && releaseTag(bytes) == expected.version && launchSource(bytes) == expected.source
+        } catch { return false }
+    }
+
+    private func stopGeneration(_ owner: String, _ pid: pid_t, reason: String) -> String {
+        guard daemonSupervisor.pauseForUpdate(pid: pid, owner: owner) != nil else { return "exit_unconfirmed" }
+        return reason
+    }
+
+    private func stoppedReleaseStatus(_ expected: ReleaseSnapshot, _ url: URL) -> String {
+        return daemonSupervisor.currentPid() == 0 && sameRelease(expected, url) ? "not_running" : "unconfirmed"
+    }
+
+    private func resumeDaemon(_ owner: String, _ expected: ReleaseSnapshot, _ url: URL) -> String {
+        if owner.isEmpty { return stoppedReleaseStatus(expected, url) }
+        let start = milliseconds()
+        guard daemonSupervisor.updateIdentity() == (0, "") else { return "exit_unconfirmed" }
+        guard start >= expected.captured, sameRelease(expected, url),
+              daemonSupervisor.startIfConfigured(resourceDir: Bundle.main.resourceURL,
+                appId: owner, feishuWs: feishuWsSupervisor) else { return "restart_failed" }
+        let pid = daemonSupervisor.currentPid()
+        return confirmUpdateStart(owner, pid, start, expected, url)
+    }
+
+    private func confirmUpdateStart(_ owner: String, _ pid: pid_t, _ start: Int64,
+                                    _ expected: ReleaseSnapshot, _ url: URL) -> String {
+        guard pid > 0, pid != expected.pid else {
+            return stopGeneration(owner, pid, reason: "restart_failed")
+        }
+        return awaitRecovery(owner, pid, start, expected, url)
+    }
+
+    private func restoreAndResume(_ owner: String, _ old: ReleaseSnapshot, _ url: URL, _ activation: String?) -> (Bool, String) {
+        guard restorePointer(old.bytes, at: url), sameRelease(old, url) else { return (false, "unsafe_pointer") }
+        return (true, resumeIfExited(owner, old, url, activation))
+    }
+
+    private func resumeIfExited(_ owner: String, _ old: ReleaseSnapshot, _ url: URL, _ activation: String?) -> String {
+        if activation == "exit_unconfirmed" { return "exit_unconfirmed" }
+        return resumeDaemon(owner, old, url)
+    }
+
+    private func switchFlag(_ raw: Any?) -> Bool {
+        guard let flag = raw as? NSNumber else { return false }
+        return CFGetTypeID(flag) == CFBooleanGetTypeID() && flag.boolValue
+    }
+
+    private func switchConfirmed(_ data: [String: Any]) -> Bool {
+        return switchFlag(data["ok"]) && switchFlag(data["reload_required"])
+            && ["recovery", "reason", "error"].allSatisfy { data[$0] == nil }
+    }
+
+    private func releaseTag(_ bytes: Data?) -> String? {
+        guard let bytes = bytes else { return "builtin" }
+        let doc = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any]
+        let tags = ["active_tag", "tag", "version"].compactMap { doc?[$0] as? String }
+        return tags.first.flatMap { tag in validReleaseTags(tags, tag) }
+    }
+
+    private func validReleaseTags(_ tags: [String], _ tag: String) -> String? {
+        guard !tag.isEmpty, tags.allSatisfy({ $0 == tag }) else { return nil }
+        return tag
+    }
+
+    private func matchesSwitch(_ result: [String: Any], action: String, target: String?, tag: String) -> Bool {
+        let status = action == "apply-fast" ? "ACTIVATED" : "ROLLED_BACK"
+        return result["status"] as? String == status && result["active_tag"] as? String == tag
+            && (action != "apply-fast" || (target == tag && tag != "builtin"))
+    }
+
+    private func changedReleaseValid(_ url: URL, action: String, old: Data?, target: String?, result: [String: Any]) -> Bool {
+        do {
+            let bytes = try pointerBytes(url)
+            guard let tag = releaseTag(bytes), tag != releaseTag(old), bytes != old else { return false }
+            return readablePointer(bytes, excluding: "") && matchesSwitch(result, action: action, target: target, tag: tag)
+        } catch { return false }
+    }
+
+    private func switchOutcome(_ data: [String: Any], changed: Bool) -> [String: Any] {
+        if changed && switchConfirmed(data) { return data }
+        if switchFlag(data["ok"]) { return ["ok": false, "reason": "SWITCH_UNCONFIRMED"] }
+        return ["ok": false, "reason": data["reason"] as? String ?? "UPDATER_BAD_OUTPUT"]
+    }
+
+    private func finishUpdate(_ result: [String: Any], changed: Bool, old: ReleaseSnapshot, url: URL, owner: String) -> [String: Any] {
+        var out = switchOutcome(result, changed: changed)
+        if changed, let next = confirmedTarget(url, result, old) {
+            let state = resumeDaemon(owner, next, url)
+            if daemonVerified(state, running: !owner.isEmpty) {
+                return recoveryReceipt(out, safe: true, daemon: state, running: !owner.isEmpty)
+            }
+            out = ["ok": false, "reason": "NEW_DAEMON_FAILED", "activation": state]
+        }
+        if switchConfirmed(out) { out = ["ok": false, "reason": "RELEASE_UNREADABLE"] }
+        let (safe, daemon) = restoreAndResume(owner, old, url, out["activation"] as? String)
+        return recoveryReceipt(out, safe: safe, daemon: daemon, running: !owner.isEmpty)
+    }
+
+    private func confirmedTarget(_ url: URL, _ result: [String: Any], _ old: ReleaseSnapshot) -> ReleaseSnapshot? {
+        do {
+            let bytes = try pointerBytes(url)
+            guard let version = releaseTag(bytes), version == result["active_tag"] as? String,
+                  version != old.version, let source = launchSource(bytes) else { return nil }
+            return ReleaseSnapshot(bytes: bytes, version: version, source: source, pid: old.pid, owner: old.owner, captured: old.captured)
+        } catch { return nil }
+    }
+
+    private func daemonVerified(_ daemon: String, running: Bool) -> Bool {
+        return daemon == (running ? "connected" : "not_running")
+    }
+
+    private func recoveryReason(_ daemon: String) -> String {
+        return daemon == "RECOVERY_HEARTBEAT_TIMEOUT" ? daemon : "RECOVERY_INCOMPLETE"
+    }
+
+    private func recoveryReceipt(_ result: [String: Any], safe: Bool, daemon: String, running: Bool) -> [String: Any] {
+        var out = result
+        if !safe || !daemonVerified(daemon, running: running) {
+            out["ok"] = false
+            out["switch_failure"] = result["reason"]
+            out["reason"] = recoveryReason(daemon)
+        }
+        if !switchConfirmed(out) {
+            out["ok"] = false
+            out["recovery"] = ["pointer_restored": safe, "was_running": running, "daemon": daemon] as [String: Any]
+            return out
+        }
+        assetServer?.setOverlayRoot(resolveActiveOverlayPaths().wwwDir)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { self.webView?.reloadFromOrigin() }
+        return out
+    }
+
+    private func switchUpdater(action: String, payload: [String: Any], url: URL, old: Data?) -> [String: Any] {
+        guard let saved = captureRelease(old), sameRelease(saved, url),
+              let proof = daemonSupervisor.pauseForUpdate(pid: saved.pid, owner: saved.owner) else {
+            return ["ok": false, "reason": "DAEMON_EXIT_UNCONFIRMED"]
+        }
+        let owner = proof == "exit_confirmed" ? saved.owner : ""
+        let result = switchAfterExit(action, payload, saved, url, owner)
+        return result.merging(["stop_receipt": proof]) { _, receipt in receipt }
+    }
+
+    private func switchAfterExit(_ action: String, _ payload: [String: Any], _ saved: ReleaseSnapshot,
+                                 _ url: URL, _ owner: String) -> [String: Any] {
+        guard daemonSupervisor.updateIdentity() == (0, ""), sameRelease(saved, url) else {
+            let restored = restorePointer(saved.bytes, at: url) && sameRelease(saved, url)
+            return recoveryReceipt(["ok": false, "reason": "DAEMON_OWNER_UNKNOWN"], safe: restored,
+                                   daemon: "exit_unconfirmed", running: !owner.isEmpty)
+        }
+        let old = saved.bytes
+        var result = executeUpdater(action: action, payload: payload)
+        let target = (payload["payload"] as? [String: Any])?["tag"] as? String
+        let changed = switchConfirmed(result)
+        if changed && !changedReleaseValid(url, action: action, old: old, target: target, result: result) {
+            result = ["ok": false, "reason": "RELEASE_UNREADABLE"]
+        }
+        return finishUpdate(result, changed: changed && switchConfirmed(result), old: saved, url: url, owner: owner)
+    }
+
+    private func runPersonalUpdaterCli(action: String, payload: [String: Any]) -> Any {
+        guard action == "apply-fast" || action == "rollback" else {
+            return executeUpdater(action: action, payload: payload)
+        }
+        guard updateLock.try() else { return ["ok": false, "reason": "UPDATE_BUSY"] }
+        defer { updateLock.unlock() }
+        let root = resolvePersonalDataDir().appendingPathComponent("releases")
+        let url = root.appendingPathComponent("active_release.json")
+        let body = payload["payload"] as? [String: Any] ?? [:]
+        if action == "apply-fast" && !safeTarget(body, root: root) {
+            return ["ok": false, "reason": "UNSAFE_RELEASE_TARGET"]
+        }
+        do {
+            let old = try pointerBytes(url)
+            guard readablePointer(old, excluding: body["tag"] as? String ?? "") else {
+                return ["ok": false, "reason": "POINTER_UNREADABLE"]
+            }
+            return switchUpdater(action: action, payload: payload, url: url, old: old)
+        } catch { return ["ok": false, "reason": "POINTER_SNAPSHOT_FAILED"] }
     }
 
     private func saveMemoryUserEdit(_ args: [String: Any]) -> Any {
@@ -1126,10 +1644,10 @@ final class XuanwuPersonalIpcRouter: NSObject, WKScriptMessageHandler {
         let resDir = Bundle.main.resourceURL
         let envPy = env["XUANWU_PYTHON_BIN"] ?? ""
         let bundlePy = resDir?.appendingPathComponent("runtime/python/bin/python3").path ?? ""
-        let exe = fm.isExecutableFile(atPath: envPy) ? envPy : (fm.isExecutableFile(atPath: bundlePy) ? bundlePy : "/usr/bin/python3")
+        let exe = [envPy, bundlePy].first(where: { fm.isExecutableFile(atPath: $0) }) ?? "/usr/bin/python3"
         let envSc = env["XUANWU_MEMORY_WRITER_SCRIPT"] ?? ""
         let bundleSc = resDir?.appendingPathComponent("scripts/save_memory_md_user_edit.py").path ?? ""
-        let scriptPath = fm.isReadableFile(atPath: envSc) ? envSc : (fm.isReadableFile(atPath: bundleSc) ? bundleSc : "")
+        let scriptPath = [envSc, bundleSc].first(where: { fm.isReadableFile(atPath: $0) }) ?? ""
         let unpackedArgs = (args["payload"] as? [String: Any]) ?? args
         guard !scriptPath.isEmpty, let inputData = try? JSONSerialization.data(withJSONObject: unpackedArgs) else {
             return ["ok": false, "reason": "MEMORY_WRITER_UNAVAILABLE"]
@@ -1154,73 +1672,172 @@ final class XuanwuPersonalIpcRouter: NSObject, WKScriptMessageHandler {
         try? inPipe.fileHandleForWriting.close()
         proc.waitUntilExit()
         let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-        if let obj = try? JSONSerialization.jsonObject(with: outData) { return obj }
-        return ["ok": false, "reason": "MEMORY_WRITER_BAD_OUTPUT"]
+        guard proc.terminationReason == .exit, proc.terminationStatus == 0,
+              let obj = try? JSONSerialization.jsonObject(with: outData) as? [String: Any],
+              let ok = obj["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID() else {
+            return ["ok": false, "reason": "MEMORY_WRITER_BAD_OUTPUT"]
+        }
+        return obj
+    }
+
+    private func trustedMessage(_ message: WKScriptMessage) -> Bool {
+        let origin = message.frameInfo.securityOrigin
+        guard message.frameInfo.isMainFrame, message.webView === webView, mainWindow != nil, webView?.window === mainWindow,
+              let server = assetServer, origin.protocol == "http",
+              origin.host == "127.0.0.1", origin.port == Int(server.port),
+              server.ownsDocument(webView?.url),
+              server.ownsDocument(message.frameInfo.request.url) else { return false }
+        return true
+    }
+
+    private func permittedRoute(_ args: [String: Any]) -> Bool {
+        guard let route = args["route"] as? String else { return args["route"] == nil }
+        guard let row = Self.routeEntry(route) else { return false }
+        let fixed = row["params"] as? [String: String] ?? [:]
+        let params = args["params"] as? [String: Any] ?? [:]
+        return fixed.allSatisfy { (params[$0.key] as? String) == $0.value }
+    }
+
+    private func authorizedCommand(_ command: String, body: [String: Any], id: Int) -> [String: Any]? {
+        guard ownsRequest(id), let args = body["args"] as? [String: Any], validHostArgs(command, args),
+              permittedRoute(args) else {
+            replyToJs(id: id, ok: false, value: "INVALID_HOST_COMMAND")
+            return nil
+        }
+        return args
+    }
+
+    private func deliverSnapshot(_ args: [String: Any], id: Int) {
+        let snapshot = handleReadonlyGet(["route": "/api/readonly/weekly-report-state",
+                                          "params": args["params"] ?? [:]])
+        guard (snapshot as? [String: Any])?.isEmpty != true, (snapshot as? [String: Any])?["ok"] as? Bool != false,
+              JSONSerialization.isValidJSONObject(snapshot),
+              let data = try? JSONSerialization.data(withJSONObject: snapshot),
+              let json = String(data: data, encoding: .utf8) else {
+            replyToJs(id: id, ok: false, value: "SNAPSHOT_UNAVAILABLE")
+            return
+        }
+        DispatchQueue.main.async {
+            guard self.ownsRequest(id) else { return }
+            let js = "window.__XUANWU_PAGE__?.id==='\(self.pageID)' && window.dispatchEvent(new CustomEvent('xuanwu://weekly-live-snapshot',{detail:\(json)}))"
+            self.webView?.evaluateJavaScript(js) { _, error in
+                self.replyToJs(id: id, ok: error == nil,
+                               value: ["ok": error == nil, "subscribed": error == nil])
+            }
+        }
+    }
+
+    private func validRouteResult(_ value: Any) -> Bool {
+        guard let row = value as? [String: Any] else { return value is [Any] }
+        guard !row.isEmpty, row["exit"] == nil || exactMillis(row["exit"]) == 0 else { return false }
+        guard let flag = row["ok"] else { return true }
+        guard let raw = flag as? NSNumber else { return false }
+        return CFGetTypeID(raw) == CFBooleanGetTypeID()
+    }
+
+    private func validResult(_ cmd: String, _ value: Any) -> Bool {
+        let rows = Self.contract["commands"] as? [[String: Any]] ?? []
+        let kind = rows.first(where: { $0["name"] as? String == cmd })?["success"] as? String
+        if kind == "string" { return value is String }
+        if kind == "true" { return value is Bool }
+        if kind == "route" { return validRouteResult(value) }
+        guard let ok = (value as? [String: Any])?["ok"] as? NSNumber else { return false }
+        return CFGetTypeID(ok) == CFBooleanGetTypeID()
+    }
+
+    private func dispatchHostCommand(_ cmd: String, args: [String: Any], reqId: Int) {
+        if cmd == "xuanwu_live_state_subscribe" {
+            deliverSnapshot(args, id: reqId)
+            return
+        }
+        let handlers: [String: ([String: Any]) -> Any] = [
+            "xuanwu_readonly_get": { self.handleReadonlyGet($0) },
+            "xuanwu_keychain_get": { a in
+                let s = String(describing: a["service"] ?? DEFAULT_PERSONAL_KEYCHAIN_SERVICE)
+                let acc = String(describing: a["account"] ?? "")
+                let (code, val) = self.runSecurity(["find-generic-password", "-s", s, "-a", acc, "-w"])
+                return (code == 0) ? val : ""
+            },
+            "xuanwu_keychain_set": { a in
+                let s = String(describing: a["service"] ?? DEFAULT_PERSONAL_KEYCHAIN_SERVICE)
+                let acc = String(describing: a["account"] ?? "")
+                let val = String(describing: a["value"] ?? "")
+                let (code, _) = self.runSecurity(["add-generic-password", "-U", "-s", s, "-a", acc, "-w", val])
+                return code == 0
+            },
+            "xuanwu_keychain_delete": { a in
+                let s = String(describing: a["service"] ?? DEFAULT_PERSONAL_KEYCHAIN_SERVICE)
+                let acc = String(describing: a["account"] ?? "")
+                let (code, _) = self.runSecurity(["delete-generic-password", "-s", s, "-a", acc])
+                return code == 0
+            },
+            "xuanwu_updater_check": { a in self.runPersonalUpdaterCli(action: "check", payload: a) },
+            "xuanwu_updater_apply_fast": { a in self.runPersonalUpdaterCli(action: "apply-fast", payload: a) },
+            "xuanwu_updater_rollback": { a in self.runPersonalUpdaterCli(action: "rollback", payload: a) },
+            "xuanwu_memory_md_save_user_edit": { self.saveMemoryUserEdit($0) }
+        ]
+        guard let fn = handlers[cmd] else {
+            self.replyToJs(id: reqId, ok: false, value: "UNKNOWN_COMMAND:\(cmd)")
+            return
+        }
+        let resultVal = fn(args)
+        self.replyToJs(id: reqId, ok: validResult(cmd, resultVal), value: resultVal)
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard trustedMessage(message) else { return }
         guard let body = message.body as? [String: Any],
-              let reqId = body["id"] as? Int,
-              let cmd = body["cmd"] as? String else { return }
-        let args = (body["args"] as? [String: Any]) ?? [:]
+              let reqId = beginRequest(body),
+              let cmd = body["cmd"] as? String,
+              let args = authorizedCommand(cmd, body: body, id: reqId) else { return }
+        routeHostCommand(cmd, args: args, reqId: reqId)
+    }
 
+    private func routeHostCommand(_ cmd: String, args: [String: Any], reqId: Int) {
         if cmd == "xuanwu_export_file" {
             let out = handleExport(args)
             replyToJs(id: reqId, ok: true, value: out)
             return
         }
 
+        enqueueCommand(cmd, args, reqId)
+    }
+
+    private func enqueueCommand(_ cmd: String, _ args: [String: Any], _ reqId: Int) {
         DispatchQueue.global(qos: .userInitiated).async {
-            let handlers: [String: ([String: Any]) -> Any] = [
-                "xuanwu_readonly_get": { self.handleReadonlyGet($0) },
-                "xuanwu_keychain_get": { a in
-                    let s = String(describing: a["service"] ?? DEFAULT_PERSONAL_KEYCHAIN_SERVICE)
-                    let acc = String(describing: a["account"] ?? "")
-                    let (code, val) = self.runSecurity(["find-generic-password", "-s", s, "-a", acc, "-w"])
-                    return (code == 0) ? val : ""
-                },
-                "xuanwu_keychain_set": { a in
-                    let s = String(describing: a["service"] ?? DEFAULT_PERSONAL_KEYCHAIN_SERVICE)
-                    let acc = String(describing: a["account"] ?? "")
-                    let val = String(describing: a["value"] ?? "")
-                    let (code, _) = self.runSecurity(["add-generic-password", "-U", "-s", s, "-a", acc, "-w", val])
-                    return code == 0
-                },
-                "xuanwu_keychain_delete": { a in
-                    let s = String(describing: a["service"] ?? DEFAULT_PERSONAL_KEYCHAIN_SERVICE)
-                    let acc = String(describing: a["account"] ?? "")
-                    _ = self.runSecurity(["delete-generic-password", "-s", s, "-a", acc])
-                    return true
-                },
-                "xuanwu_live_state_subscribe": { _ in ["ok": true, "subscribed": true] },
-                "xuanwu_updater_check": { a in self.runPersonalUpdaterCli(action: "check", payload: a) },
-                "xuanwu_updater_apply_fast": { a in self.runPersonalUpdaterCli(action: "apply-fast", payload: a) },
-                "xuanwu_updater_rollback": { a in self.runPersonalUpdaterCli(action: "rollback", payload: a) },
-                "xuanwu_memory_md_save_user_edit": { self.saveMemoryUserEdit($0) }
-            ]
-            guard let fn = handlers[cmd] else {
-                self.replyToJs(id: reqId, ok: false, value: "UNKNOWN_COMMAND:\(cmd)")
-                return
-            }
-            let resultVal = fn(args)
-            self.replyToJs(id: reqId, ok: true, value: resultVal)
+            guard DispatchQueue.main.sync(execute: { self.ownsRequest(reqId) }) else { return }
+            self.dispatchHostCommand(cmd, args: args, reqId: reqId)
         }
     }
 
-    private func replyToJs(id: Int, ok: Bool, value: Any) {
+    private func evaluateReply(_ js: String) {
+        guard assetServer?.ownsDocument(webView?.url) == true else { return }
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private func replyString(_ value: Any) -> String {
         var jsonStr = "null"
         if let strVal = value as? String, let d = try? JSONSerialization.data(withJSONObject: [strVal]),
            let arrStr = String(data: d, encoding: .utf8), arrStr.count >= 2 {
             jsonStr = String(arrStr.dropFirst().dropLast())
         }
-        if !(value is String) {
-            if let b = value as? Bool { jsonStr = b ? "true" : "false" }
-            if !(value is Bool), JSONSerialization.isValidJSONObject(value),
-               let d = try? JSONSerialization.data(withJSONObject: value),
-               let s = String(data: d, encoding: .utf8) {
-                jsonStr = s
-            }
+        if !(value is String) { jsonStr = replyObject(value) }
+        return jsonStr
+    }
+
+    private func replyObject(_ value: Any) -> String {
+        var jsonStr = "null"
+        if let b = value as? Bool { jsonStr = b ? "true" : "false" }
+        if !(value is Bool), JSONSerialization.isValidJSONObject(value),
+           let d = try? JSONSerialization.data(withJSONObject: value),
+           let s = String(data: d, encoding: .utf8) {
+            jsonStr = s
         }
+        return jsonStr
+    }
+
+    private func replyToJs(id: Int, ok: Bool, value: Any) {
+        let jsonStr = replyString(value)
         let escaped = jsonStr
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "'", with: "\\'")
@@ -1228,9 +1845,14 @@ final class XuanwuPersonalIpcRouter: NSObject, WKScriptMessageHandler {
             .replacingOccurrences(of: "\r", with: "\\r")
             .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
             .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
-        let js = "window.__XUANWU_NATIVE_RESOLVE__(\(id), \(ok ? "true" : "false"), '\(escaped)');"
+        scheduleReply(id, ok, escaped)
+    }
+
+    private func scheduleReply(_ id: Int, _ ok: Bool, _ escaped: String) {
         DispatchQueue.main.async {
-            self.webView?.evaluateJavaScript(js, completionHandler: nil)
+            guard self.ownsRequest(id), let entry = self.requests.removeValue(forKey: id) else { return }
+            let js = "if(window.__XUANWU_PAGE__?.id==='\(entry.0)'){window.__XUANWU_NATIVE_RESOLVE__(\(entry.1), \(ok ? "true" : "false"), '\(escaped)');}"
+            self.evaluateReply(js)
         }
     }
 }
@@ -1246,6 +1868,24 @@ final class LocalBundleAssetServer {
     private var listenFd: Int32 = -1
     private var running = false
     private(set) var port: UInt16 = 0
+
+    private func ownsEndpoint() -> Bool {
+        var local = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let status = withUnsafeMutablePointer(to: &local) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(listenFd, $0, &length) }
+        }
+        return status == 0 && local.sin_family == sa_family_t(AF_INET)
+            && local.sin_addr.s_addr == inet_addr("127.0.0.1") && UInt16(bigEndian: local.sin_port) == port
+    }
+
+    func ownsDocument(_ url: URL?) -> Bool {
+        var accepting: Int32 = 0
+        var length = socklen_t(MemoryLayout<Int32>.size)
+        return running && listenFd >= 0 && port > 0 && ownsEndpoint() &&
+            getsockopt(listenFd, SOL_SOCKET, SO_ACCEPTCONN, &accepting, &length) == 0 && accepting != 0 &&
+            url?.absoluteString == "http://127.0.0.1:\(port)/index.html"
+    }
     private let acceptQueue = DispatchQueue(label: "ai.xuanwu.personal.assets.accept")
     private let connQueue = DispatchQueue(label: "ai.xuanwu.personal.assets.conn", attributes: .concurrent)
 
@@ -1292,7 +1932,7 @@ final class LocalBundleAssetServer {
                 getsockname(fd, sa, &len) == 0
             }
         }
-        guard ok else {
+        guard ok, bound.sin_port != 0 else {
             Darwin.close(fd)
             return false
         }
@@ -1366,7 +2006,7 @@ final class LocalBundleAssetServer {
 
     private func sendStatus(_ fd: Int32, _ status: String, body: String = "") {
         let payload = Data(body.utf8)
-        let hdr = "HTTP/1.1 \(status)\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: \(payload.count)\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
+        let hdr = "HTTP/1.1 \(status)\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: \(payload.count)\r\nConnection: close\r\n\r\n"
         _ = writeAll(fd, Data(hdr.utf8))
         if !payload.isEmpty { _ = writeAll(fd, payload) }
     }
@@ -1555,8 +2195,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var feishuWsSupervisor: PersonalFeishuWsSupervisor?
     var daemonSupervisor: PersonalDaemonSupervisor?
     private var entryUrl: URL?
-    private var wwwDirUrl: URL?
-    private var didFallbackToFile = false
     private var lastContentReloadAt: Date?
 
     private func startDaemonIfCompleted(resourceDir: URL?, daemon: PersonalDaemonSupervisor, feishuWs: PersonalFeishuWsSupervisor) {
@@ -1586,7 +2224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         }
 
         let contentController = WKUserContentController()
-        contentController.addUserScript(WKUserScript(source: TAURI_POLYFILL_JS, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        contentController.addUserScript(WKUserScript(source: TAURI_POLYFILL_JS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         contentController.addUserScript(WKUserScript(source: NATIVE_CHROME_CSS_JS, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
 
         let ipcRouter = XuanwuPersonalIpcRouter(
@@ -1612,7 +2250,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         )
         win.isReleasedWhenClosed = false
         win.delegate = self
-        win.title = "玄武 AI 个人版 (v1.0.1 · Apache-2.0)"
+        win.title = "玄武 AI 个人版 (v1.0.3 · Apache-2.0)"
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         win.titlebarSeparatorStyle = .none
@@ -1630,7 +2268,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
         if let resDir = resUrl {
             let wwwDir = resDir.appendingPathComponent("www")
-            wwwDirUrl = wwwDir
             let overlay = resolveActiveOverlayPaths()
             let srv = LocalBundleAssetServer(rootUrl: wwwDir, overlayUrl: overlay.wwwDir, resourcesUrl: resDir)
             if srv.start(preferredPort: DEFAULT_PERSONAL_ASSET_PORT),
@@ -1639,9 +2276,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                 ipcRouter.assetServer = srv
                 entryUrl = url
                 wv.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
-            }
-            if assetServer == nil {
-                loadFileFallback(in: wv, wwwDir: overlay.wwwDir ?? wwwDir)
             }
         }
 
@@ -1657,13 +2291,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         setupTrayIcon()
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-    }
-
-    private func loadFileFallback(in wv: WKWebView, wwwDir: URL) {
-        let indexUrl = wwwDir.appendingPathComponent("index.html")
-        entryUrl = indexUrl
-        didFallbackToFile = true
-        wv.loadFileURL(indexUrl, allowingReadAccessTo: wwwDir)
     }
 
     private func setupMainMenu() {
@@ -1744,27 +2371,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         cursorWatcher?.setPaused(false)
     }
 
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if didFallbackToFile { return }
-        guard let wwwDir = wwwDirUrl else { return }
-        let nsErr = error as NSError
-        if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled { return }
-        loadFileFallback(in: webView, wwwDir: wwwDir)
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let trusted = webView === self.webView && action.targetFrame?.isMainFrame == true
+            && assetServer?.ownsDocument(action.request.url) == true && action.request.url == entryUrl
+        prepareNavigation(trusted)
+        decisionHandler(trusted ? .allow : .cancel)
+    }
+
+    private func prepareNavigation(_ trusted: Bool) {
+        if trusted { router?.invalidatePage() }
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        router?.bindPage(webView)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        router?.invalidatePage()
         let now = Date()
         if let prev = lastContentReloadAt, now.timeIntervalSince(prev) < 2.0 { return }
         lastContentReloadAt = now
-        if let url = entryUrl, url.isFileURL, let wwwDir = wwwDirUrl {
-            webView.loadFileURL(url, allowingReadAccessTo: wwwDir)
-            return
-        }
-        if let url = entryUrl {
+        if let url = entryUrl, assetServer?.ownsDocument(url) == true {
             webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
             return
         }
-        webView.reload()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

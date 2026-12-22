@@ -152,6 +152,36 @@ def _build_status_primary_and_meta(
     return primary, " ｜ ".join(meta_parts)
 
 
+def _get_global_feishu_patch_throttle():
+    global _GLOBAL_FEISHU_PATCH_THROTTLE
+    if _GLOBAL_FEISHU_PATCH_THROTTLE is None:
+        from xcsoa_runtime.surfaces.declarative_projector import CardPatchThrottleGate
+        _GLOBAL_FEISHU_PATCH_THROTTLE = CardPatchThrottleGate(min_interval_ms=300)
+    return _GLOBAL_FEISHU_PATCH_THROTTLE
+
+
+_GLOBAL_FEISHU_PATCH_THROTTLE = None
+_TERMINAL_STATUS_STAGES: frozenset[str] = frozenset({
+    "done", "final", "failed", "cancelled", "completed", "error",
+    "stopped", "hold", "merged", "superseded_by_supplement", "paused", "dispatch_failed",
+})
+
+
+def should_allow_feishu_status_card_patch(
+    card_msg_id: str,
+    *,
+    stage: str = "tool",
+    now_ms: int | None = None,
+    is_terminal: bool = False,
+) -> bool:
+    """Apply 300ms PATCH throttle gate for non-terminal status cards; terminal cards always pass."""
+    import time as _time
+    eff_now = int(_time.monotonic() * 1000) if now_ms is None else int(now_ms)
+    norm_stage = str(stage or "").strip().lower().partition(":")[0]
+    eff_terminal = bool(is_terminal) or (norm_stage in _TERMINAL_STATUS_STAGES)
+    return _get_global_feishu_patch_throttle().allow_patch(str(card_msg_id), now_ms=eff_now, is_terminal=eff_terminal)
+
+
 def project_processing_status_card_v2(
     *,
     chat_type: str = "p2p",
@@ -166,8 +196,12 @@ def project_processing_status_card_v2(
     all_scopes: list[str] | tuple[str, ...] = (),
     model_role: str = "",
     fallback_text: str = "",
+    card_msg_id: str = "",
+    now_ms: int | None = None,
+    is_terminal: bool = False,
 ) -> dict[str, Any]:
-    """Stateless P2P/Group Schema 2.0 processing status card projector (`0 elif`, `<=6 ifs`)."""
+    """Stateless pure Schema 2.0 processing status card projector (`0 elif`, zero private keys)."""
+    _ = (card_msg_id, now_ms, is_terminal)
     primary, secondary = _build_status_primary_and_meta(
         stage=stage, step_no=step_no, max_steps=max_steps, current_tool=current_tool,
         current_files=current_files, current_scope=current_scope, model_role=model_role,
@@ -194,7 +228,7 @@ def project_processing_status_card_v2(
 _INTERNAL_ENUM_RE = re.compile(
     r"\b(?:CONTINUE_SAME_WORK|HANDOFF_NEW_STAGE|START_FRESH_WORK|DEFER_MORNING|"
     r"BYPASS_F0_RECHECK|PICK_F0_BUNDLE|PICK_NONE_NEW|CLARIFY_FREE_TEXT|"
-    r"RETRY_HOLD_MESSAGE|REDELIVER_SAVED_REPLY|L3_CARD_ACTION)\b[:\w-]*",
+    r"RETRY_HOLD_MESSAGE|REDELIVER_SAVED_REPLY|L3_CARD_ACTION|L3_BATCH_CANCEL_OBLIGATIONS)\b[:\w-]*",
 )
 
 
@@ -410,6 +444,54 @@ def _build_generic_headless_schema2_card(
     }
 
 
+def _resolve_single_remote_image_element(el: dict[str, Any], feishu_app_id: str, image_resolver: Any) -> dict[str, Any]:
+    url = str(el.get("remote_image_url") or "").strip()
+    if not url or not callable(image_resolver):
+        return el
+    res = image_resolver(url, feishu_app_id=feishu_app_id)
+    img_key = res.get("image_key") if isinstance(res, Mapping) else str(res or "")
+    if img_key:
+        clone = copy.deepcopy(el)
+        clone.pop("remote_image_url", None)
+        clone["img_key"] = str(img_key)
+        return clone
+    return el
+
+
+def _resolve_card_remote_images_if_present(
+    elements: list[dict[str, Any]],
+    *,
+    feishu_app_id: str = "",
+    image_resolver: Any = None,
+) -> list[dict[str, Any]]:
+    if image_resolver is None or not any(isinstance(el, dict) and el.get("remote_image_url") for el in elements):
+        return elements
+    return [_resolve_single_remote_image_element(el, feishu_app_id, image_resolver) for el in elements]
+
+
+def _scrub_headless_request_via_declarative_surface(
+    rule: CardScopeProjectionRule,
+    headless_request: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Scrub raw UPPER_SNAKE_CASE enums, group private lines, and >28KB secondary folding via SSOT projector."""
+    if headless_request.get("schema") == "2.0" and isinstance(headless_request.get("body"), dict):
+        return dict(headless_request)
+    surface = {"group": "FEISHU_GROUP", "p2p": "FEISHU_P2P"}.get(rule.chat_type, "FEISHU_P2P")
+    raw_prompt = str(headless_request.get("prompt") or "")
+    raw_bg = str(headless_request.get("background_evidence") or "")
+    proj = project_via_declarative_surface(
+        surface,
+        title=str(headless_request.get("title") or "请确认操作"),
+        summary_lines=tuple(raw_prompt.splitlines()) if raw_prompt else (),
+        secondary_evidence_lines=tuple(raw_bg.splitlines()) if raw_bg else (),
+    )
+    cleaned = dict(headless_request)
+    cleaned["title"] = str(proj.get("title") or cleaned.get("title") or "请确认操作")
+    cleaned["prompt"] = "\n".join(str(x) for x in (proj.get("summary_lines") or ()))
+    cleaned["background_evidence"] = "\n".join(str(x) for x in (proj.get("secondary_evidence_lines") or ()))
+    return cleaned
+
+
 def project_headless_card_for_scope(
     card_family: str,
     chat_type: str,
@@ -433,15 +515,21 @@ def project_headless_card_for_scope(
             "authorized_actor_open_ids": (),
             "card": None,
         }
+    clean_req = _scrub_headless_request_via_declarative_surface(rule, headless_request)
     filtered_opts = _filter_headless_options_for_scope(
-        list(headless_request.get("options") or ()), mask_private_clues=rule.mask_private_clues,
+        list(clean_req.get("options") or ()), mask_private_clues=rule.mask_private_clues,
     )
-    auth_actors = _normalize_authorized_actors(authorized_actor_open_ids, headless_request)
-    card = _compile_base_schema2_card(rule, headless_request, outbox_id=outbox_id, filtered_options=filtered_opts)
+    auth_actors = _normalize_authorized_actors(authorized_actor_open_ids, clean_req)
+    card = _compile_base_schema2_card(rule, clean_req, outbox_id=outbox_id, filtered_options=filtered_opts)
     body_els = list(((card.get("body") or {}).get("elements")) or ())
-    bg_ev = _mask_private_text_for_group(str(headless_request.get("background_evidence") or ""), rule.mask_private_clues)
+    bg_ev = _mask_private_text_for_group(str(clean_req.get("background_evidence") or ""), rule.mask_private_clues)
     if bg_ev:
         body_els.append(_build_collapsible_evidence_panel(bg_ev))
+    body_els = _resolve_card_remote_images_if_present(
+        body_els,
+        feishu_app_id=str(clean_req.get("feishu_app_id") or ""),
+        image_resolver=clean_req.get("image_resolver"),
+    )
     card["body"] = {"elements": _apply_hig_button_types_and_fence(body_els, authorized_actors=auth_actors, actor_fence_mode=rule.actor_click_fence)}
     return {
         "allowed": True,
@@ -495,6 +583,27 @@ def verify_card_callback_actor_fence(
     return {"allowed": True, "reason": "AUTHORIZED_ACTOR", "operator_open_id": operator_id}
 
 
+def _maybe_stamp_scoped_card_for_actor(
+    actor: Any,
+    card: dict[str, Any],
+    *,
+    card_family: str,
+    nonce: str,
+    authorized_actors: tuple[str, ...],
+) -> dict[str, Any]:
+    data_root = getattr(actor, "workspace", None) or getattr(getattr(actor, "host", None), "data_root", None)
+    if data_root is None:
+        return card
+    from xcsoa_runtime.channels.feishu.card_signing_helper import stamp_outbound_card_actions
+    return stamp_outbound_card_actions(
+        card,
+        data_root=data_root,
+        wid=f"scoped:{nonce[:16]}",
+        card_kind=card_family,
+        authorized_actors=authorized_actors,
+    )
+
+
 def project_and_send_scoped_interactive_card(
     actor: Any,
     binding: Any,
@@ -515,7 +624,11 @@ def project_and_send_scoped_interactive_card(
     reply_sender = getattr(getattr(actor, "host", None), "reply_sender", None)
     if reply_sender is None or not hasattr(reply_sender, "_prepared_request"):
         return False
-    return _deliver_projected_card_http(reply_sender, binding, ctx, projected["card"], projected["reply_in_thread"], nonce)
+    stamped = _maybe_stamp_scoped_card_for_actor(
+        actor, projected["card"], card_family=card_family, nonce=nonce,
+        authorized_actors=tuple(projected.get("authorized_actor_open_ids") or ()),
+    )
+    return _deliver_projected_card_http(reply_sender, binding, ctx, stamped, projected["reply_in_thread"], nonce)
 
 
 def _deliver_projected_card_http(reply_sender: Any, binding: Any, ctx: Any, card: dict[str, Any], reply_in_thread: bool, nonce: str) -> bool:
@@ -661,3 +774,25 @@ def build_mcp_effect_approval_request(
             {"option_id": f"REJECT_MCP:{pid}", "label": "取消操作", "action_hint": f"REJECT_MCP:{pid}"},
         ],
     }
+
+
+def project_via_declarative_surface(
+    surface: str,
+    *,
+    title: str,
+    summary_lines: tuple[str, ...] = (),
+    secondary_evidence_lines: tuple[str, ...] = (),
+    actions: tuple[Mapping[str, Any], ...] = (),
+    verdict_code: str = "",
+) -> dict[str, Any]:
+    """Compatibility delegation facade pointing to SSOT `surfaces/declarative_projector.py`."""
+    from xcsoa_runtime.surfaces.declarative_projector import SurfaceCardPayload, project_surface_card_payload
+
+    payload = SurfaceCardPayload(
+        title=title,
+        summary_lines=tuple(summary_lines),
+        secondary_evidence_lines=tuple(secondary_evidence_lines),
+        actions=tuple(actions),
+        verdict_code=verdict_code,
+    )
+    return project_surface_card_payload(surface, payload)

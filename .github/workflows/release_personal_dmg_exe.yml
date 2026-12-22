@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Release version (e.g. 1.0.2)
+        description: Release version (e.g. 1.0.3)
         required: true
-        default: "1.0.2"
+        default: "1.0.3"
       build_installers:
         description: Build heavy macOS DMG and Windows EXE installers (true only for shell releases)
         required: false
@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Run 16/16 Zero-PII Personal Solo Contract Tests
+      - name: Run 6/6 Zero-PII Personal Solo E2E Proof Tests
         env:
           PYTHONPATH: ${{ github.workspace }}
         run: python3 -B -m unittest discover -s tests -p "test_*.py" -v
@@ -80,7 +80,7 @@ jobs:
                   "tag_name": tag,
                   "version": tag.lstrip("v"),
                   "requires_shell_installer": shell_upgrade,
-                  "min_shell_version": "1.0.1",
+                  "min_shell_version": "1.0.3",
                   "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
               }
               zf.writestr("release_manifest.json", json.dumps(inner_manifest, ensure_ascii=False, indent=2) + "\n")
@@ -95,7 +95,7 @@ jobs:
               "archive_bytes": zip_path.stat().st_size,
               "archive_sha256": sha256,
               "requires_shell_installer": shell_upgrade,
-              "min_shell_version": "1.0.1",
+              "min_shell_version": "1.0.3",
               "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
           }
           (out_dir / "xuanwu_release_manifest.json").write_text(

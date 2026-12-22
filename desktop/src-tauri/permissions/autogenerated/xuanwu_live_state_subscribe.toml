@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-xuanwu-live-state-subscribe"
+description = "Enables the xuanwu_live_state_subscribe command without any pre-configured scope."
+commands.allow = ["xuanwu_live_state_subscribe"]
+
+[[permission]]
+identifier = "deny-xuanwu-live-state-subscribe"
+description = "Denies the xuanwu_live_state_subscribe command without any pre-configured scope."
+commands.deny = ["xuanwu_live_state_subscribe"]

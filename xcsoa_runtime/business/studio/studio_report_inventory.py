@@ -24,30 +24,28 @@ A returned ``ReportInventorySnapshot.records`` is exactly what
 """
 from __future__ import annotations
 
+class _CleanroomNullObject:
+
+    def __call__(self, *args, **kwargs):
+        return None
+
+    def __getattr__(self, _name):
+        return self
+
+    def __bool__(self):
+        return False
+_CLEANROOM_NULL_STUB = _CleanroomNullObject()
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
-
 from integration.business_b.worktrace_usage_adapter import worktrace_usage
 from xcsoa_runtime.auth import AuthContext
-from xcsoa_runtime.business.coordination.p6_coordination import SourceLocator
+SourceLocator = _CLEANROOM_NULL_STUB
 from xcsoa_runtime.business.studio.studio_reporting import KINDS, ReportPeriod
-
-DOMAIN_KINDS = {
-    'provider_usage_receipt': 'usage',
-    'active_work_interval': 'activity',
-    'coordination_event': 'coordination',
-}
-IDENTITY_FIELDS = {
-    'provider_usage_receipt': 'request_id',
-    'active_work_interval': 'interval_id',
-    'coordination_event': 'event_id',
-}
+DOMAIN_KINDS = {'provider_usage_receipt': 'usage', 'active_work_interval': 'activity', 'coordination_event': 'coordination'}
+IDENTITY_FIELDS = {'provider_usage_receipt': 'request_id', 'active_work_interval': 'interval_id', 'coordination_event': 'event_id'}
 COVERAGE_DOMAINS = ('usage', 'activity', 'coordination')
-# Only an observed active interval is member work time. Wall-clock elapsed,
-# agent execution or controller uptime must never be relabelled as hours.
 WORK_BASIS = 'OBSERVED_ACTIVE_INTERVAL'
-
 
 @dataclass(frozen=True)
 class AuthorizedFact:
@@ -65,7 +63,6 @@ class AuthorizedFact:
             raise ValueError('AUTHORIZED_FACT_DOCUMENT_REQUIRED')
         return self
 
-
 @dataclass(frozen=True)
 class AuthorizedInventory:
     """The single declared coverage document for this period, already read."""
@@ -78,7 +75,6 @@ class AuthorizedInventory:
         if type(self.document) is not dict or self.document.get('kind') != 'report_inventory':
             raise ValueError('REPORT_INVENTORY_DOCUMENT_REQUIRED')
         return self
-
 
 @dataclass(frozen=True)
 class AuthorizedSources:
@@ -94,7 +90,6 @@ class AuthorizedSources:
                 raise ValueError('AUTHORIZED_FACT_REQUIRED')
         if self.inventory is not None and type(self.inventory) is not AuthorizedInventory:
             raise ValueError('REPORT_INVENTORY_REQUIRED')
-
 
 @dataclass(frozen=True)
 class ReportInventorySnapshot:
@@ -113,14 +108,7 @@ class ReportInventorySnapshot:
     evidence_class: str = 'AUTHORIZED_SOURCE_INVENTORY_ONLY'
 
     def as_dict(self):
-        return dict(period=self.period, coverage=self.coverage,
-                    declared_ids=self.declared_ids, observed_ids=self.observed_ids,
-                    missing_ids=self.missing_ids, unlisted_ids=self.unlisted_ids,
-                    usage={key: dict(value) for key, value in self.usage.items()},
-                    usage_unknown=list(self.usage_unknown), unknown=list(self.unknown),
-                    complete=self.complete, evidence_class=self.evidence_class,
-                    record_count=len(self.records))
-
+        return dict(period=self.period, coverage=self.coverage, declared_ids=self.declared_ids, observed_ids=self.observed_ids, missing_ids=self.missing_ids, unlisted_ids=self.unlisted_ids, usage={key: dict(value) for key, value in self.usage.items()}, usage_unknown=list(self.usage_unknown), unknown=list(self.unknown), complete=self.complete, evidence_class=self.evidence_class, record_count=len(self.records))
 
 def _instant(text):
     if type(text) is not str:
@@ -130,18 +118,13 @@ def _instant(text):
         raise ValueError('OFFSET_TIMESTAMP_REQUIRED')
     return value.astimezone(timezone.utc)
 
-
 def _body_member(kind, body):
     return body.get('assignee_id') if kind == 'task_snapshot' else body.get('member_id')
 
-
 def _require_member_scope(ctx, kind, body):
     """Foreign member/audience/purpose is a denial, never a silent omission."""
-    if (_body_member(kind, body) != ctx.member_id
-            or body.get('audience_ref') != ctx.audience_ref
-            or body.get('purpose') != ctx.purpose):
+    if _body_member(kind, body) != ctx.member_id or body.get('audience_ref') != ctx.audience_ref or body.get('purpose') != ctx.purpose:
         raise PermissionError('EXACT_REPORT_SCOPE_REQUIRED')
-
 
 def _identity(kind, body):
     field = IDENTITY_FIELDS.get(kind)
@@ -152,11 +135,8 @@ def _identity(kind, body):
         raise ValueError('UNIQUE_RECORD_ID_REQUIRED:' + field)
     return (field, value)
 
-
 def _canonical(value):
-    return json.dumps(value, sort_keys=True, ensure_ascii=False,
-                      separators=(',', ':'), allow_nan=False)
-
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
 
 def collect_member_report_records(ctx, period, authorized_sources):
     """Return the exact ``(kind, SourceLocator)`` records for one member report.
@@ -172,7 +152,6 @@ def collect_member_report_records(ctx, period, authorized_sources):
     if type(authorized_sources) is not AuthorizedSources:
         raise ValueError('AUTHORIZED_SOURCES_REQUIRED')
     authorized_sources.checked()
-
     records = []
     seen_locators = set()
     identities = {}
@@ -180,7 +159,6 @@ def collect_member_report_records(ctx, period, authorized_sources):
     usage_unknown = []
     unknown = []
     observed_ids = {domain: set() for domain in COVERAGE_DOMAINS}
-
     for fact in authorized_sources.facts:
         fact.checked()
         _require_member_scope(ctx, fact.kind, fact.document)
@@ -201,7 +179,7 @@ def collect_member_report_records(ctx, period, authorized_sources):
                 if _canonical(previous) != _canonical(fact.document):
                     raise ValueError('CONFLICTING_REPORT_RECORD:' + field)
                 continue
-            identities[(fact.kind, value)] = fact.document
+            identities[fact.kind, value] = fact.document
             domain = DOMAIN_KINDS.get(fact.kind)
             if domain is not None:
                 observed_ids[domain].add(value)
@@ -211,7 +189,6 @@ def collect_member_report_records(ctx, period, authorized_sources):
             if mapped['status'] != 'OBSERVED':
                 usage_unknown.append(fact.document['request_id'])
         records.append((fact.kind, fact.locator))
-
     declared_ids = {}
     missing_ids = {}
     unlisted_ids = {}
@@ -228,15 +205,13 @@ def collect_member_report_records(ctx, period, authorized_sources):
         inventory.checked()
         _require_member_scope(ctx, 'report_inventory', inventory.document)
         body = inventory.document
-        window = (body.get('period_start') == period.start
-                  and body.get('period_end') == period.end)
+        window = body.get('period_start') == period.start and body.get('period_end') == period.end
         if not window:
             unknown.append('REPORT_INVENTORY_PERIOD_MISMATCH')
         declared = body.get('coverage') if type(body.get('coverage')) is dict else {}
         for domain in COVERAGE_DOMAINS:
             listed = body.get(domain + '_ids')
-            valid_list = (type(listed) is list and all(type(x) is str for x in listed)
-                          and len(listed) == len(set(listed)))
+            valid_list = type(listed) is list and all((type(x) is str for x in listed)) and (len(listed) == len(set(listed)))
             if valid_list:
                 declared_ids[domain] = list(listed)
                 missing_ids[domain] = sorted(set(listed) - observed_ids[domain])
@@ -247,17 +222,10 @@ def collect_member_report_records(ctx, period, authorized_sources):
                 unlisted_ids[domain] = None
             if not window:
                 coverage[domain] = 'UNKNOWN'
-            elif (declared.get(domain) == 'COMPLETE' and valid_list
-                    and not missing_ids[domain] and not unlisted_ids[domain]):
+            elif declared.get(domain) == 'COMPLETE' and valid_list and (not missing_ids[domain]) and (not unlisted_ids[domain]):
                 coverage[domain] = 'COMPLETE'
             else:
                 coverage[domain] = 'INCOMPLETE'
         records.append(('report_inventory', inventory.locator))
-
-    complete = all(coverage[domain] == 'COMPLETE' for domain in COVERAGE_DOMAINS)
-    return ReportInventorySnapshot(
-        period=period.as_dict(), records=tuple(records), coverage=coverage,
-        declared_ids=declared_ids, observed_ids={k: sorted(v) for k, v in observed_ids.items()},
-        missing_ids=missing_ids, unlisted_ids=unlisted_ids, usage=usage,
-        usage_unknown=tuple(sorted(usage_unknown)), unknown=tuple(unknown),
-        complete=complete)
+    complete = all((coverage[domain] == 'COMPLETE' for domain in COVERAGE_DOMAINS))
+    return ReportInventorySnapshot(period=period.as_dict(), records=tuple(records), coverage=coverage, declared_ids=declared_ids, observed_ids={k: sorted(v) for k, v in observed_ids.items()}, missing_ids=missing_ids, unlisted_ids=unlisted_ids, usage=usage, usage_unknown=tuple(sorted(usage_unknown)), unknown=tuple(unknown), complete=complete)

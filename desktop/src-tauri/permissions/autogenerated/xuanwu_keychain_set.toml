@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-xuanwu-keychain-set"
+description = "Enables the xuanwu_keychain_set command without any pre-configured scope."
+commands.allow = ["xuanwu_keychain_set"]
+
+[[permission]]
+identifier = "deny-xuanwu-keychain-set"
+description = "Denies the xuanwu_keychain_set command without any pre-configured scope."
+commands.deny = ["xuanwu_keychain_set"]

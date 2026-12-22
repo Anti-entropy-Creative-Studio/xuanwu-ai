@@ -1,19 +1,24 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for Xuanwu AI Personal Solo main window",
+  "description": "Main window local capability. Bound IPC origins are registered after listener acquisition.",
   "windows": [
     "main"
   ],
-  "remote": {
-    "urls": [
-      "http://127.0.0.1:48776/*",
-      "http://127.0.0.1:*"
-    ]
-  },
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",
-    "core:event:default"
-  ]
+    "core:event:default",
+    "allow-xuanwu-readonly-get",
+    "allow-xuanwu-keychain-get",
+    "allow-xuanwu-keychain-set",
+    "allow-xuanwu-keychain-delete",
+    "allow-xuanwu-export-file",
+    "allow-xuanwu-live-state-subscribe",
+    "allow-xuanwu-updater-check",
+    "allow-xuanwu-updater-apply-fast",
+    "allow-xuanwu-updater-rollback",
+    "allow-xuanwu-memory-md-save-user-edit"
+  ],
+  "local": true
 }

@@ -1,5 +1,5 @@
 """Xuanwu AI Personal Solo — 0ms Table-Driven AUTO FAST/DEEP Router, Bounded Tool Loop,
-and Feishu Schema 2.0 Interactive Card Pipeline (WP-5.2-6).
+and Feishu Schema 2.0 Interactive Card Pipeline (WP-5.2-6 + Carbon V3.1 MISS-SOLO-01..04).
 
 Strict R03 invariants:
 - Zero `elif` chains, <= 4 AST `if` branches per function, zero Emoji, zero honorifics.
@@ -7,6 +7,8 @@ Strict R03 invariants:
 - Connects bundled Feishu Schema 2.0 `live_status_card_trace`, `composed_card`, `code_card`,
   `personal_preference_card` (`PERSONAL` mode with `response_style`), `unified_choice_card`,
   and `GLOBAL_CARD_PROTOCOL_REGISTRY`.
+- Real safe AST evaluator, pinned public web search with offline graceful degradation,
+  unified 0o600 `R3/Workspace/personal_todos.json` ledger, and dual-key HMAC + Nonce replay guard.
 """
 
 from __future__ import annotations
@@ -15,12 +17,26 @@ import ast
 import datetime
 import hashlib
 import json
+import math
+import operator
 import os
 from pathlib import Path
 import re
+import tempfile
 import time
 from typing import Any, Callable, Mapping
 
+from xcsoa_runtime.channels.feishu.callback_security_ledger import (
+    AtomicNonceReplayLedger,
+    PersistentDualKeyring,
+)
+from xcsoa_runtime.channels.feishu.card_signing_helper import (
+    resolve_card_dual_keyring,
+    resolve_card_hmac_secret_hex,
+    resolve_card_nonce_ledger,
+    stamp_outbound_card_actions,
+    verify_inbound_card_action_fail_closed,
+)
 from xcsoa_runtime.channels.feishu.code_card import _safe_text as sanitize_code_paths
 from xcsoa_runtime.channels.feishu.composed_card import (
     FEISHU_CARD_MAX_UTF8_BYTES,
@@ -47,8 +63,9 @@ from xcsoa_runtime.workspace.live_status_card_trace import build_schema2_status_
 AUTO_STICKY_WINDOW_MS = 300_000
 MAX_TOOL_STEPS = 3
 LONG_PROMPT_CHAR_THRESHOLD = 280
-PREF_HMAC_DEFAULT = "xuanwu-personal-solo-prefs-v1"
 TZ_CN = datetime.timezone(datetime.timedelta(hours=8))
+MAX_EVAL_STEPS = 2000
+MAX_POW_EXPONENT = 1000
 
 _CODE_OR_TRACE_RE = re.compile(
     r"(```|Traceback\s*\(|Exception:|Error:|SELECT\s+.+\s+FROM\b|\bdef\s+\w+\(|\bclass\s+\w+[:(])",
@@ -160,6 +177,360 @@ PERSONAL_STATIC_TOOLS: tuple[dict[str, Any], ...] = (
 
 def _now_ms() -> int:
     return int(time.time() * 1000)
+
+
+class _SafeEvalBlockedError(ValueError):
+    """Raised when AST contains a forbidden construct or exceeds safety limits."""
+
+
+def _safe_pow(base: Any, exp: Any) -> Any:
+    if isinstance(exp, (int, float)) and abs(exp) > MAX_POW_EXPONENT:
+        raise _SafeEvalBlockedError("PowExponentLimit")
+    return operator.pow(base, exp)
+
+
+_SAFE_AST_BINOPS: dict[type[ast.operator], Callable[[Any, Any], Any]] = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+    ast.Pow: _safe_pow,
+    ast.BitAnd: operator.and_,
+    ast.BitOr: operator.or_,
+    ast.BitXor: operator.xor,
+}
+_SAFE_AST_UNARYOPS: dict[type[ast.unaryop], Callable[[Any], Any]] = {
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+    ast.Not: operator.not_,
+    ast.Invert: operator.invert,
+}
+_SAFE_AST_CMPOPS: dict[type[ast.cmpop], Callable[[Any, Any], bool]] = {
+    ast.Eq: operator.eq,
+    ast.NotEq: operator.ne,
+    ast.Lt: operator.lt,
+    ast.LtE: operator.le,
+    ast.Gt: operator.gt,
+    ast.GtE: operator.ge,
+    ast.In: lambda a, b: a in b,
+    ast.NotIn: lambda a, b: a not in b,
+    ast.Is: operator.is_,
+    ast.IsNot: operator.is_not,
+}
+_SAFE_MATH_NS: dict[str, Any] = {
+    "sqrt": math.sqrt,
+    "sin": math.sin,
+    "cos": math.cos,
+    "log": math.log,
+    "pi": math.pi,
+    "e": math.e,
+}
+_SAFE_JSON_NS: dict[str, Any] = {
+    "loads": json.loads,
+    "dumps": json.dumps,
+}
+_SAFE_BUILTINS: dict[str, Any] = {
+    "abs": abs,
+    "min": min,
+    "max": max,
+    "sum": sum,
+    "round": round,
+    "len": len,
+    "sorted": sorted,
+    "range": lambda *a: range(*a) if len(a) <= 3 and all(isinstance(x, int) and abs(x) <= 2000 for x in a) else (_ for _ in ()).throw(_SafeEvalBlockedError("RangeLimit")),
+    "enumerate": enumerate,
+    "zip": zip,
+    "int": int,
+    "float": float,
+    "str": str,
+    "bool": bool,
+    "list": list,
+    "dict": dict,
+    "set": set,
+    "tuple": tuple,
+    "True": True,
+    "False": False,
+    "None": None,
+    "math": _SAFE_MATH_NS,
+    "json": _SAFE_JSON_NS,
+}
+_SAFE_OBJ_METHODS: dict[type, frozenset[str]] = {
+    str: frozenset({"lower", "upper", "strip", "split", "join", "replace", "startswith", "endswith", "find", "count"}),
+    dict: frozenset({"get", "keys", "values", "items"}),
+    list: frozenset({"count", "index"}),
+}
+
+
+class _BoundedAstEvaluator:
+    """Pure-stdlib bounded AST evaluator blocking imports, private attributes, and recursion bombs."""
+
+    def __init__(self, max_steps: int = MAX_EVAL_STEPS) -> None:
+        self._steps = 0
+        self._max_steps = int(max_steps)
+        self.env: dict[str, Any] = {}
+
+    def _tick(self, node: ast.AST) -> None:
+        self._steps += 1
+        if self._steps > self._max_steps:
+            raise _SafeEvalBlockedError(f"StepBudget:{type(node).__name__}")
+
+    def eval_module(self, tree: ast.Module) -> Any:
+        last_val: Any = None
+        for stmt in tree.body:
+            last_val = self._eval_stmt(stmt)
+        return last_val
+
+    def _eval_stmt(self, stmt: ast.stmt) -> Any:
+        self._tick(stmt)
+        handler = _STMT_HANDLERS.get(type(stmt))
+        if handler is None:
+            raise _SafeEvalBlockedError(type(stmt).__name__)
+        return handler(self, stmt)
+
+    def _eval_expr(self, node: ast.AST) -> Any:
+        self._tick(node)
+        handler = _EXPR_HANDLERS.get(type(node))
+        if handler is None:
+            raise _SafeEvalBlockedError(type(node).__name__)
+        return handler(self, node)
+
+    def _assign_target(self, target: ast.AST, value: Any) -> None:
+        if isinstance(target, ast.Name):
+            if target.id.startswith("_"):
+                raise _SafeEvalBlockedError("PrivateNameAssign")
+            self.env[target.id] = value
+            return
+        if isinstance(target, (ast.Tuple, ast.List)):
+            seq = list(value)
+            if len(seq) != len(target.elts):
+                raise ValueError("UNPACK_LENGTH_MISMATCH")
+            for sub_t, sub_v in zip(target.elts, seq):
+                self._assign_target(sub_t, sub_v)
+            return
+        raise _SafeEvalBlockedError(type(target).__name__)
+
+
+def _stmt_expr(ev: _BoundedAstEvaluator, stmt: ast.Expr) -> Any:
+    return ev._eval_expr(stmt.value)
+
+
+def _stmt_assign(ev: _BoundedAstEvaluator, stmt: ast.Assign) -> Any:
+    val = ev._eval_expr(stmt.value)
+    for target in stmt.targets:
+        ev._assign_target(target, val)
+    return val
+
+
+def _stmt_aug_assign(ev: _BoundedAstEvaluator, stmt: ast.AugAssign) -> Any:
+    op_fn = _SAFE_AST_BINOPS.get(type(stmt.op))
+    if op_fn is None or not isinstance(stmt.target, ast.Name):
+        raise _SafeEvalBlockedError(type(stmt.op).__name__)
+    cur = ev._eval_expr(stmt.target)
+    nxt = op_fn(cur, ev._eval_expr(stmt.value))
+    ev._assign_target(stmt.target, nxt)
+    return nxt
+
+
+def _stmt_for(ev: _BoundedAstEvaluator, stmt: ast.For) -> Any:
+    if stmt.orelse:
+        raise _SafeEvalBlockedError("ForElse")
+    last: Any = None
+    for item in ev._eval_expr(stmt.iter):
+        ev._tick(stmt)
+        ev._assign_target(stmt.target, item)
+        for body_stmt in stmt.body:
+            last = ev._eval_stmt(body_stmt)
+    return last
+
+
+def _stmt_if(ev: _BoundedAstEvaluator, stmt: ast.If) -> Any:
+    branch = stmt.body if ev._eval_expr(stmt.test) else stmt.orelse
+    last: Any = None
+    for body_stmt in branch:
+        last = ev._eval_stmt(body_stmt)
+    return last
+
+
+def _expr_constant(_ev: _BoundedAstEvaluator, node: ast.Constant) -> Any:
+    return node.value
+
+
+def _expr_name(ev: _BoundedAstEvaluator, node: ast.Name) -> Any:
+    if node.id.startswith("_"):
+        raise _SafeEvalBlockedError("PrivateName")
+    if node.id in ev.env:
+        return ev.env[node.id]
+    if node.id in _SAFE_BUILTINS:
+        return _SAFE_BUILTINS[node.id]
+    raise NameError(f"UNKNOWN_NAME:{node.id}")
+
+
+def _expr_binop(ev: _BoundedAstEvaluator, node: ast.BinOp) -> Any:
+    fn = _SAFE_AST_BINOPS.get(type(node.op))
+    if fn is None:
+        raise _SafeEvalBlockedError(type(node.op).__name__)
+    return fn(ev._eval_expr(node.left), ev._eval_expr(node.right))
+
+
+def _expr_unaryop(ev: _BoundedAstEvaluator, node: ast.UnaryOp) -> Any:
+    fn = _SAFE_AST_UNARYOPS.get(type(node.op))
+    if fn is None:
+        raise _SafeEvalBlockedError(type(node.op).__name__)
+    return fn(ev._eval_expr(node.operand))
+
+
+def _expr_boolop(ev: _BoundedAstEvaluator, node: ast.BoolOp) -> Any:
+    is_and = isinstance(node.op, ast.And)
+    val: Any = True if is_and else False
+    for sub in node.values:
+        val = ev._eval_expr(sub)
+        if (is_and and not val) or ((not is_and) and val):
+            return val
+    return val
+
+
+def _expr_compare(ev: _BoundedAstEvaluator, node: ast.Compare) -> bool:
+    left = ev._eval_expr(node.left)
+    for op, comp in zip(node.ops, node.comparators):
+        fn = _SAFE_AST_CMPOPS.get(type(op))
+        if fn is None:
+            raise _SafeEvalBlockedError(type(op).__name__)
+        right = ev._eval_expr(comp)
+        if not fn(left, right):
+            return False
+        left = right
+    return True
+
+
+def _expr_ifexp(ev: _BoundedAstEvaluator, node: ast.IfExp) -> Any:
+    return ev._eval_expr(node.body) if ev._eval_expr(node.test) else ev._eval_expr(node.orelse)
+
+
+def _expr_list(ev: _BoundedAstEvaluator, node: ast.List) -> list[Any]:
+    return [ev._eval_expr(e) for e in node.elts]
+
+
+def _expr_tuple(ev: _BoundedAstEvaluator, node: ast.Tuple) -> tuple[Any, ...]:
+    return tuple(ev._eval_expr(e) for e in node.elts)
+
+
+def _expr_set(ev: _BoundedAstEvaluator, node: ast.Set) -> set[Any]:
+    return {ev._eval_expr(e) for e in node.elts}
+
+
+def _expr_dict(ev: _BoundedAstEvaluator, node: ast.Dict) -> dict[Any, Any]:
+    out: dict[Any, Any] = {}
+    for k, v in zip(node.keys, node.values):
+        if k is None:
+            raise _SafeEvalBlockedError("DictUnpack")
+        out[ev._eval_expr(k)] = ev._eval_expr(v)
+    return out
+
+
+def _expr_slice(ev: _BoundedAstEvaluator, node: ast.Slice) -> slice:
+    lo = ev._eval_expr(node.lower) if node.lower is not None else None
+    hi = ev._eval_expr(node.upper) if node.upper is not None else None
+    st = ev._eval_expr(node.step) if node.step is not None else None
+    return slice(lo, hi, st)
+
+
+def _expr_subscript(ev: _BoundedAstEvaluator, node: ast.Subscript) -> Any:
+    return ev._eval_expr(node.value)[ev._eval_expr(node.slice)]
+
+
+def _expr_attribute(ev: _BoundedAstEvaluator, node: ast.Attribute) -> Any:
+    if node.attr.startswith("_"):
+        raise _SafeEvalBlockedError(f"Attribute:{node.attr}")
+    owner = ev._eval_expr(node.value)
+    if isinstance(owner, dict) and node.attr in owner and (owner is _SAFE_MATH_NS or owner is _SAFE_JSON_NS):
+        return owner[node.attr]
+    allowed = _SAFE_OBJ_METHODS.get(type(owner), frozenset())
+    if node.attr in allowed:
+        return getattr(owner, node.attr)
+    raise _SafeEvalBlockedError(f"Attribute:{node.attr}")
+
+
+def _expr_call(ev: _BoundedAstEvaluator, node: ast.Call) -> Any:
+    fn = ev._eval_expr(node.func)
+    if not callable(fn):
+        raise _SafeEvalBlockedError("NonCallable")
+    pos = [ev._eval_expr(a) for a in node.args]
+    kw = {}
+    for k in node.keywords:
+        if k.arg is None:
+            raise _SafeEvalBlockedError("StarKwargs")
+        kw[k.arg] = ev._eval_expr(k.value)
+    return fn(*pos, **kw)
+
+
+def _iter_comp_items(ev: _BoundedAstEvaluator, gens: list[ast.comprehension], idx: int, emit: Callable[[], None]) -> None:
+    if idx >= len(gens):
+        emit()
+        return
+    gen = gens[idx]
+    if gen.is_async:
+        raise _SafeEvalBlockedError("AsyncComprehension")
+    for item in ev._eval_expr(gen.iter):
+        ev._tick(gen)
+        ev._assign_target(gen.target, item)
+        if all(ev._eval_expr(cond) for cond in gen.ifs):
+            _iter_comp_items(ev, gens, idx + 1, emit)
+
+
+def _expr_listcomp(ev: _BoundedAstEvaluator, node: ast.ListComp) -> list[Any]:
+    out: list[Any] = []
+    _iter_comp_items(ev, node.generators, 0, lambda: out.append(ev._eval_expr(node.elt)))
+    return out
+
+
+def _expr_dictcomp(ev: _BoundedAstEvaluator, node: ast.DictComp) -> dict[Any, Any]:
+    out: dict[Any, Any] = {}
+    _iter_comp_items(ev, node.generators, 0, lambda: out.__setitem__(ev._eval_expr(node.key), ev._eval_expr(node.value)))
+    return out
+
+
+def _expr_genexp(ev: _BoundedAstEvaluator, node: ast.GeneratorExp) -> list[Any]:
+    out: list[Any] = []
+    _iter_comp_items(ev, node.generators, 0, lambda: out.append(ev._eval_expr(node.elt)))
+    return out
+
+
+_STMT_HANDLERS: dict[type[ast.stmt], Callable[[_BoundedAstEvaluator, Any], Any]] = {
+    ast.Expr: _stmt_expr,
+    ast.Assign: _stmt_assign,
+    ast.AugAssign: _stmt_aug_assign,
+    ast.For: _stmt_for,
+    ast.If: _stmt_if,
+}
+_EXPR_HANDLERS: dict[type[ast.AST], Callable[[_BoundedAstEvaluator, Any], Any]] = {
+    ast.Constant: _expr_constant,
+    ast.Name: _expr_name,
+    ast.BinOp: _expr_binop,
+    ast.UnaryOp: _expr_unaryop,
+    ast.BoolOp: _expr_boolop,
+    ast.Compare: _expr_compare,
+    ast.IfExp: _expr_ifexp,
+    ast.List: _expr_list,
+    ast.Tuple: _expr_tuple,
+    ast.Set: _expr_set,
+    ast.Dict: _expr_dict,
+    ast.Slice: _expr_slice,
+    ast.Subscript: _expr_subscript,
+    ast.Attribute: _expr_attribute,
+    ast.Call: _expr_call,
+    ast.ListComp: _expr_listcomp,
+    ast.DictComp: _expr_dictcomp,
+    ast.GeneratorExp: _expr_genexp,
+}
+
+
+def _safe_eval_ast_tree(tree: ast.Module) -> tuple[Any, dict[str, str]]:
+    ev = _BoundedAstEvaluator(max_steps=MAX_EVAL_STEPS)
+    result = ev.eval_module(tree)
+    preview = {k: repr(v)[:160] for k, v in list(ev.env.items())[:16]}
+    return result, preview
 
 
 class PersonalAutoStickyCache:
@@ -281,40 +652,196 @@ def _exec_python_eval(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[s
     code = str(args.get("code") or "").strip()[:2000]
     try:
         tree = ast.parse(code, mode="exec")
-        return {"ok": True, "tool": "personal_python_eval", "ast_nodes": sum(1 for _ in ast.walk(tree)), "syntax_valid": True}
     except SyntaxError as exc:
         return {"ok": False, "tool": "personal_python_eval", "syntax_valid": False, "error": str(exc)[:160]}
+    node_count = sum(1 for _ in ast.walk(tree))
+    try:
+        val, vars_preview = _safe_eval_ast_tree(tree)
+    except _SafeEvalBlockedError as exc:
+        return {
+            "ok": False,
+            "tool": "personal_python_eval",
+            "syntax_valid": True,
+            "ast_nodes": node_count,
+            "error": f"UNSAFE_AST_NODE_BLOCKED:{exc}",
+        }
+    except (ValueError, TypeError, ZeroDivisionError, NameError, IndexError, KeyError, OverflowError) as exc:
+        return {
+            "ok": False,
+            "tool": "personal_python_eval",
+            "syntax_valid": True,
+            "ast_nodes": node_count,
+            "error": f"{type(exc).__name__}:{str(exc)[:120]}",
+        }
+    formatted = repr(val)[:400] if val is not None else ""
+    return {
+        "ok": True,
+        "tool": "personal_python_eval",
+        "syntax_valid": True,
+        "ast_nodes": node_count,
+        "result": formatted,
+        "variables": vars_preview,
+    }
+
+
+def _sanitize_public_web_hits(raw_hits: Any) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    for item in (raw_hits or ())[:5]:
+        if isinstance(item, Mapping):
+            out.append({
+                "title": str(item.get("title") or "")[:120],
+                "url": str(item.get("url") or item.get("domain") or "")[:180],
+                "snippet": str(item.get("snippet") or item.get("summary") or "")[:240],
+            })
+        if isinstance(item, str) and item.strip():
+            out.append({"title": item.strip()[:120], "url": "", "snippet": item.strip()[:240]})
+    return out
+
+
+def _run_default_public_web_probe(query: str) -> tuple[str, list[dict[str, str]]]:
+    from urllib.parse import quote
+    from xcsoa_runtime.model_provider.pinned_sni_transport import (
+        PinnedTransportError,
+        execute_pinned_http_request,
+    )
+
+    url = f"https://en.wikipedia.org/w/api.php?action=opensearch&limit=3&format=json&search={quote(query)}"
+    try:
+        resp = execute_pinned_http_request(url, method="GET", timeout_s=4.0)
+        if resp.status != 200:
+            return "OFFLINE_DEGRADED", []
+        parsed = json.loads(resp.body.decode("utf-8", errors="replace"))
+        titles = parsed[1] if isinstance(parsed, list) and len(parsed) > 3 and isinstance(parsed[1], list) else []
+        urls = parsed[3] if isinstance(parsed, list) and len(parsed) > 3 and isinstance(parsed[3], list) else []
+        hits = [{"title": str(t)[:120], "url": str(u)[:180], "snippet": str(t)[:240]} for t, u in zip(titles[:3], urls[:3])]
+        return "LIVE_OK", hits
+    except (PinnedTransportError, OSError, ValueError, RuntimeError, TimeoutError):
+        return "OFFLINE_DEGRADED", []
 
 
 def _exec_public_web_search(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[str, Any]:
-    _ = ctx
     import xcsoa_ext_public_web_kb.host_bridge as web_kb
 
-    return {
+    query = str(args.get("query") or "").strip()[:200]
+    base = {
         "ok": True,
         "tool": "personal_public_web_search",
-        "query": str(args.get("query") or "")[:120],
+        "query": query[:120],
         "bridge_loaded": hasattr(web_kb, "__name__"),
         "taint_fence": "ISOLATED_PUBLIC_WEB",
     }
+    if not query:
+        return {**base, "search_status": "EMPTY_QUERY", "hits": []}
+    search_fn = ctx.get("public_web_search_fn")
+    if callable(search_fn):
+        try:
+            hits = _sanitize_public_web_hits(search_fn(query))
+            return {**base, "search_status": "LIVE_OK", "hits": hits}
+        except (OSError, ValueError, RuntimeError, TimeoutError):
+            return {**base, "search_status": "OFFLINE_DEGRADED", "hits": []}
+    status, hits = _run_default_public_web_probe(query)
+    return {**base, "search_status": status, "hits": hits}
+
+
+def _canonical_personal_todos_path(data_root: Path | str) -> Path:
+    return Path(str(data_root)).expanduser() / "R3" / "Workspace" / "personal_todos.json"
+
+
+def _legacy_personal_todos_path(data_root: Path | str) -> Path:
+    return Path(str(data_root)).expanduser() / "config" / "personal_todos.json"
+
+
+def _read_json_list_safe(path: Path) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [dict(it) for it in loaded if isinstance(it, dict)] if isinstance(loaded, list) else []
+
+
+def _load_merged_personal_todos(data_root: Path | str) -> list[dict[str, Any]]:
+    canonical = _read_json_list_safe(_canonical_personal_todos_path(data_root))
+    legacy = _read_json_list_safe(_legacy_personal_todos_path(data_root))
+    merged: list[dict[str, Any]] = []
+    seen_keys: set[tuple[str, str]] = set()
+    for item in [*canonical, *legacy]:
+        tid = str(item.get("id") or "").strip()
+        dedup_key = ("id", tid) if tid else ("tc", f"{item.get('title', '')}:{item.get('created_at_ms', 0)}")
+        if dedup_key not in seen_keys:
+            seen_keys.add(dedup_key)
+            merged.append(item)
+    return merged
+
+
+def _write_personal_todos_atomic_0600(data_root: Path | str, items: list[dict[str, Any]]) -> Path:
+    target = _canonical_personal_todos_path(data_root)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    raw = (json.dumps(items[-100:], ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=".xw_todos_tmp_")
+    try:
+        os.fchmod(fd, 0o600)
+        os.write(fd, raw)
+        os.fsync(fd)
+        os.close(fd)
+        os.replace(tmp_name, target)
+    except BaseException:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
+    return target
+
+
+def _mutate_personal_todo_status(items: list[dict[str, Any]], target_id: str, title: str, new_status: str) -> bool:
+    changed = False
+    for it in items:
+        match_id = bool(target_id) and str(it.get("id") or "") == target_id
+        match_title = (not target_id) and bool(title) and str(it.get("title") or "") == title
+        if match_id or match_title:
+            it["status"] = new_status
+            changed = True
+    return changed
+
+
+def _notify_steward_task_completed_best_effort(
+    data_root: Path,
+    ctx: Mapping[str, Any],
+    title: str,
+    target_id: str,
+) -> dict[str, Any] | None:
+    from xcsoa_runtime.steward.proactive_steward_fsm import ProactiveTriggerMux
+
+    ev = ProactiveTriggerMux().on_task_completed(
+        actor_id=str(ctx.get("owner_open_id") or "ou_owner_01"),
+        chat_id=str(ctx.get("chat_id") or "p2p_owner"),
+        task_title=title or target_id or "待办任务",
+        now_wall_ms=_now_ms(),
+    )
+    hook = ctx.get("on_steward_trigger_fn")
+    if callable(hook):
+        hook(ev)
+    return {"trigger_path": ev.trigger_path, "trigger_summary": ev.trigger_summary}
 
 
 def _exec_todo_and_triggers(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[str, Any]:
     action = str(args.get("action") or "list").strip().lower()
     title = str(args.get("title") or "").strip()[:120]
-    todo_path = Path(str(ctx.get("data_root") or ".")) / "config" / "personal_todos.json"
-    items: list[dict[str, Any]] = []
-    if todo_path.is_file():
-        try:
-            loaded = json.loads(todo_path.read_text(encoding="utf-8"))
-            items = loaded if isinstance(loaded, list) else []
-        except ValueError:
-            items = []
+    target_id = str(args.get("id") or "").strip()[:64]
+    data_root = Path(str(ctx.get("data_root") or "."))
+    items = _load_merged_personal_todos(data_root)
     if action == "add" and title:
-        todo_path.parent.mkdir(parents=True, exist_ok=True)
-        items.append({"title": title, "created_at_ms": _now_ms(), "status": "OPEN"})
-        todo_path.write_text(json.dumps(items[-50:], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return {"ok": True, "tool": "personal_todo_and_triggers", "action": action, "count": len(items), "items": items[-10:]}
+        ts = _now_ms()
+        new_id = target_id or f"todo_{ts}_{len(items) + 1}"
+        items.append({"id": new_id, "title": title, "created_at_ms": ts, "status": "OPEN"})
+        _write_personal_todos_atomic_0600(data_root, items)
+    status_map = {"complete": "COMPLETED", "done": "COMPLETED", "cancel": "CANCELLED"}
+    steward_ev: dict[str, Any] | None = None
+    if action in status_map and _mutate_personal_todo_status(items, target_id, title, status_map[action]):
+        _write_personal_todos_atomic_0600(data_root, items)
+        if status_map[action] == "COMPLETED":
+            steward_ev = _notify_steward_task_completed_best_effort(data_root, ctx, title, target_id)
+    return {"ok": True, "tool": "personal_todo_and_triggers", "action": action, "count": len(items), "items": items[-10:], "steward_trigger": steward_ev}
 
 
 def _exec_skill_and_mcp_list(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[str, Any]:
@@ -424,20 +951,28 @@ def build_personal_solo_preference_card(
     owner_open_id: str,
     chat_id: str,
     data_root: Path | str,
-    hmac_secret: str = PREF_HMAC_DEFAULT,
+    hmac_secret: str = "",
     trigger_reason: str = "EXPLICIT_REQUEST",
 ) -> dict[str, Any]:
-    """Build PERSONAL-edition `XUANWU_PERSONAL_MEMORY_PREFS` form card (includes `response_style`)."""
-    _ = data_root
+    """Build PERSONAL-edition `XUANWU_PERSONAL_MEMORY_PREFS` form card signed with 0o600 random keyring."""
+    eff_secret = resolve_card_hmac_secret_hex(data_root, explicit_secret=hmac_secret)
     card = build_personal_preference_form_card(
         owner_vault_key="owner",
         owner_open_id=owner_open_id,
         chat_id=chat_id,
         edition_mode="PERSONAL",
-        hmac_secret=hmac_secret,
+        hmac_secret=eff_secret,
         trigger_reason=trigger_reason,
     )
-    return enforce_card_byte_limit(card, fallback_title="个人记忆与交互偏好设置")
+    stamped = stamp_outbound_card_actions(
+        card,
+        data_root=data_root,
+        wid=f"prefs:{owner_open_id}",
+        card_kind=PERSONAL_PREFS_CARD_KIND,
+        authorized_actors=(owner_open_id,),
+        explicit_secret=hmac_secret,
+    )
+    return enforce_card_byte_limit(stamped, fallback_title="个人记忆与交互偏好设置")
 
 
 def _render_memory_md_with_user_prefs(existing_text: str, new_lines: list[str]) -> str:
@@ -455,13 +990,14 @@ def consume_solo_preference_card_submit(
     data_root: Path | str,
     action_val: Mapping[str, Any],
     form_value: Mapping[str, Any],
-    hmac_secret: str = PREF_HMAC_DEFAULT,
+    hmac_secret: str = "",
     now_ms: int | None = None,
 ) -> dict[str, Any]:
-    """Verify HMAC, write PERSONAL preference slots into `PersonVault/owner/MEMORY.md`, return greyed PATCH card."""
+    """Verify random-keyring HMAC, write PERSONAL preference slots into `PersonVault/owner/MEMORY.md`."""
     ts = _now_ms() if now_ms is None else int(now_ms)
+    eff_secret = resolve_card_hmac_secret_hex(data_root, explicit_secret=hmac_secret)
     valid = verify_preference_card_token(
-        secret=hmac_secret,
+        secret=eff_secret,
         owner_vault_key=str(action_val.get("owner_vault_key") or "owner"),
         owner_open_id=str(action_val.get("owner_open_id") or ""),
         chat_id=str(action_val.get("chat_id") or ""),
@@ -514,7 +1050,7 @@ def _persist_solo_prefs_to_memory_md(root: Path, form_value: Mapping[str, Any], 
     }
 
 
-def _registry_pref_handler(*, data_root: Path | str, action_val: Mapping[str, Any], form_value: Mapping[str, Any], hmac_secret: str = PREF_HMAC_DEFAULT) -> dict[str, Any]:
+def _registry_pref_handler(*, data_root: Path | str, action_val: Mapping[str, Any], form_value: Mapping[str, Any], hmac_secret: str = "") -> dict[str, Any]:
     return consume_solo_preference_card_submit(
         data_root=data_root,
         action_val=action_val,
@@ -524,53 +1060,80 @@ def _registry_pref_handler(*, data_root: Path | str, action_val: Mapping[str, An
 
 
 def load_open_personal_reminders(data_root: Path | str) -> list[dict[str, Any]]:
-    todo_path = Path(data_root) / "R3" / "Workspace" / "personal_todos.json"
-    if not todo_path.is_file():
-        return []
-    try:
-        items = json.loads(todo_path.read_text(encoding="utf-8"))
-    except ValueError:
-        return []
-    return [dict(it) for it in items if isinstance(it, dict) and str(it.get("status") or "OPEN").upper() == "OPEN"]
+    items = _load_merged_personal_todos(data_root)
+    return [dict(it) for it in items if str(it.get("status") or "OPEN").upper() == "OPEN"]
 
 
 def cancel_local_personal_reminder(data_root: Path | str, reminder_id: str) -> bool:
-    todo_path = Path(data_root) / "R3" / "Workspace" / "personal_todos.json"
-    if not todo_path.is_file():
+    items = _load_merged_personal_todos(data_root)
+    if not items:
         return False
-    try:
-        items = json.loads(todo_path.read_text(encoding="utf-8"))
-    except ValueError:
-        return False
-    changed = False
-    for it in items:
-        if isinstance(it, dict) and str(it.get("id") or "") == str(reminder_id):
-            it["status"] = "CANCELLED"
-            changed = True
+    changed = _mutate_personal_todo_status(items, str(reminder_id), "", "CANCELLED")
     if changed:
-        todo_path.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
+        _write_personal_todos_atomic_0600(data_root, items)
     return changed
 
 
-def consume_batch_cancel_card_action(
+def _resolve_personal_card_keyring_and_nonce_ledger(
+    data_root: Path | str,
+    explicit_secret: str = "",
+) -> tuple[PersistentDualKeyring, AtomicNonceReplayLedger]:
+    return resolve_card_dual_keyring(data_root, explicit_secret=explicit_secret), resolve_card_nonce_ledger(data_root)
+
+
+def sign_personal_card_action(
+    data_root: Path | str,
     *,
+    card_kind: str,
+    wid: str,
+    nonce: str,
+    task_rev: int = 1,
+    plan_rev: int = 1,
+    chan_ver: int = 1,
+    hmac_secret: str = "",
+) -> str:
+    """Sign a Personal Solo interactive card action using 0o600 random PersistentDualKeyring."""
+    kr = resolve_card_dual_keyring(data_root, explicit_secret=hmac_secret)
+    return kr.sign(wid, task_rev, plan_rev, nonce, chan_ver, card_kind=card_kind)
+
+
+_PERSONAL_SEC_STATUS_MAP: dict[str, str] = {
+    "REPLAY_ALREADY_CONSUMED": "DUPLICATE_CARD_ACTION_SUPPRESSED",
+    "CARD_SIGNATURE_REJECTED": "CARD_SIGNATURE_REJECTED",
+    "CARD_SIGNATURE_MISSING_OR_INVALID": "CARD_SIGNATURE_MISSING_OR_INVALID",
+    "UNAUTHORIZED_BYSTANDER": "UNAUTHORIZED_BYSTANDER",
+}
+
+
+def _verify_personal_card_action_security(
     data_root: Path | str,
     action_val: Mapping[str, Any],
-    form_value: Mapping[str, Any] | None = None,
-    hmac_secret: str = PREF_HMAC_DEFAULT,
-    kernel: Any = None,
+    hmac_secret: str = "",
+    *,
+    fallback_nonce: str = "",
+    actor_id: str = "",
+) -> dict[str, Any] | None:
+    dec = verify_inbound_card_action_fail_closed(
+        action_val,
+        data_root=data_root,
+        actor_id=actor_id,
+        fallback_nonce=fallback_nonce,
+        explicit_secret=hmac_secret,
+    )
+    if dec.allowed:
+        return None
+    mapped_status = _PERSONAL_SEC_STATUS_MAP.get(dec.code, dec.code)
+    toast_type = "info" if mapped_status == "DUPLICATE_CARD_ACTION_SUPPRESSED" else "warning"
+    return {"status": mapped_status, "toast": {"type": toast_type, "content": dec.user_notice}}
+
+
+def _dispatch_batch_cancel_via_kernel_or_local(
+    data_root: Path | str,
+    action_val: Mapping[str, Any],
+    kernel: Any,
 ) -> dict[str, Any]:
-    """Execute confirmed or aborted batch schedule/reminder cancellation and return greyed PATCH card."""
-    _ = (form_value, hmac_secret)
     from xcsoa_runtime.l3.kernel import get_active_l3_kernel
 
-    action_kind = str(action_val.get("action_kind") or "l3_batch_cancel_confirm").strip()
-    if action_kind == "l3_batch_cancel_abort":
-        return {
-            "status": "BATCH_CANCEL_ABORTED",
-            "toast": {"type": "info", "content": "已暂不清除，保持现有提醒与日程不变"},
-            "card_patch": build_l3_batch_cancelled_receipt_card(cancelled_count=0, aborted=True, now_ms=_now_ms()),
-        }
     eff_kernel = kernel if kernel is not None else get_active_l3_kernel()
     rem_ids = [str(x).strip() for x in (action_val.get("reminder_ids") or ()) if str(x).strip()]
     if eff_kernel is not None:
@@ -596,6 +1159,29 @@ def consume_batch_cancel_card_action(
         "toast": {"type": "success", "content": f"已全部清除关闭 {len(done_rems)} 项本地提醒"},
         "card_patch": build_l3_batch_cancelled_receipt_card(cancelled_count=len(done_rems), now_ms=_now_ms()),
     }
+
+
+def consume_batch_cancel_card_action(
+    *,
+    data_root: Path | str,
+    action_val: Mapping[str, Any],
+    form_value: Mapping[str, Any] | None = None,
+    hmac_secret: str = "",
+    kernel: Any = None,
+) -> dict[str, Any]:
+    """Verify HMAC + Nonce, then execute confirmed or aborted batch schedule/reminder cancellation."""
+    _ = form_value
+    blocked = _verify_personal_card_action_security(data_root, action_val, hmac_secret)
+    if blocked is not None:
+        return blocked
+    action_kind = str(action_val.get("action_kind") or "l3_batch_cancel_confirm").strip()
+    if action_kind == "l3_batch_cancel_abort":
+        return {
+            "status": "BATCH_CANCEL_ABORTED",
+            "toast": {"type": "info", "content": "已暂不清除，保持现有提醒与日程不变"},
+            "card_patch": build_l3_batch_cancelled_receipt_card(cancelled_count=0, aborted=True, now_ms=_now_ms()),
+        }
+    return _dispatch_batch_cancel_via_kernel_or_local(data_root, action_val, kernel)
 
 
 def register_personal_solo_card_kinds() -> None:
@@ -642,4 +1228,5 @@ __all__ = [
     "load_open_personal_reminders",
     "register_personal_solo_card_kinds",
     "should_deliver_interactive_card",
+    "sign_personal_card_action",
 ]

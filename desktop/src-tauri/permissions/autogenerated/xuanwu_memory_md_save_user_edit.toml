@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-xuanwu-memory-md-save-user-edit"
+description = "Enables the xuanwu_memory_md_save_user_edit command without any pre-configured scope."
+commands.allow = ["xuanwu_memory_md_save_user_edit"]
+
+[[permission]]
+identifier = "deny-xuanwu-memory-md-save-user-edit"
+description = "Denies the xuanwu_memory_md_save_user_edit command without any pre-configured scope."
+commands.deny = ["xuanwu_memory_md_save_user_edit"]

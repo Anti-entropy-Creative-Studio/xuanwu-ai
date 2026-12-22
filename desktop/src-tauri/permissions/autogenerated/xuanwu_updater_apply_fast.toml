@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-xuanwu-updater-apply-fast"
+description = "Enables the xuanwu_updater_apply_fast command without any pre-configured scope."
+commands.allow = ["xuanwu_updater_apply_fast"]
+
+[[permission]]
+identifier = "deny-xuanwu-updater-apply-fast"
+description = "Denies the xuanwu_updater_apply_fast command without any pre-configured scope."
+commands.deny = ["xuanwu_updater_apply_fast"]

@@ -499,3 +499,57 @@ body.theme-night .xw-upd-notes {
     max-height: 210px;
   }
 }
+
+/* W-08 / PERS-V100-TOPBAR-UI: Apple Liquid Glass topbar chrome vs strictly opaque content cards */
+.xw-glass-chrome {
+  backdrop-filter: saturate(180%) blur(22px);
+  -webkit-backdrop-filter: saturate(180%) blur(22px);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(248, 245, 238, 0.48) 100%);
+  border: 0.5px solid rgba(60, 52, 42, 0.14);
+}
+body.theme-night .xw-glass-chrome {
+  background: linear-gradient(180deg, rgba(22, 27, 38, 0.76) 0%, rgba(14, 18, 26, 0.56) 100%);
+  border: 0.5px solid rgba(190, 212, 240, 0.18);
+}
+.xw-content-card {
+  background: #FBF8F1;
+  color: #2B2620;
+  border: 0.5px solid rgba(168, 154, 132, 0.36);
+  border-radius: 16px;
+}
+body.theme-night .xw-content-card {
+  background: #141923;
+  color: #EAE4D8;
+  border: 0.5px solid rgba(190, 212, 240, 0.20);
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  .xw-glass-chrome,
+  body.theme-day .chrome-pill,
+  body.theme-day .xw-ob-reopen-pill {
+    background: #FBF8F1;
+    border: 0.5px solid rgba(60, 52, 42, 0.22);
+  }
+  body.theme-night .xw-glass-chrome {
+    background: #141923;
+    border: 0.5px solid rgba(190, 212, 240, 0.24);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .xw-glass-chrome,
+  body.theme-day .chrome-pill,
+  body.theme-day .xw-ob-reopen-pill,
+  .xw-ob-backdrop {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: #FBF8F1;
+  }
+  body.theme-night .xw-glass-chrome {
+    background: #141923;
+  }
+}
+
+html.is-desktop-shell .macos-dots {
+  display: none !important;
+}
