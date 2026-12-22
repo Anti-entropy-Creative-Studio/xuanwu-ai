@@ -25,6 +25,7 @@ import re
 import sys
 import tempfile
 import time
+from types import MappingProxyType
 from typing import Any, Callable, Mapping
 
 from xcsoa_runtime.channels.feishu.callback_security_ledger import (
@@ -38,11 +39,9 @@ from xcsoa_runtime.channels.feishu.card_signing_helper import (
     stamp_outbound_card_actions,
     verify_inbound_card_action_fail_closed,
 )
-from xcsoa_runtime.channels.feishu.code_card import _safe_text as sanitize_code_paths
 from xcsoa_runtime.channels.feishu.composed_card import (
     FEISHU_CARD_MAX_UTF8_BYTES,
     enforce_card_byte_limit,
-    render_composed_card,
 )
 from xcsoa_runtime.channels.feishu.impedance_choreographer import (
     CardKindSpec,
@@ -58,6 +57,20 @@ from xcsoa_runtime.channels.feishu.unified_choice_card import (
     L3_BATCH_CANCEL_CARD_KIND,
     build_greyed_out_patch_card,
     build_l3_batch_cancelled_receipt_card,
+)
+from xcsoa_runtime.personal_solo_cards_v105 import (
+    PERSONAL_CHOICE_CARD_KIND,
+    PERSONAL_MEMORY_RECEIPT_KIND,
+    PERSONAL_MORNING_CONTINUITY_KIND,
+    PERSONAL_REMINDER_CARD_KIND,
+    PERSONAL_RETRY_TURN_CARD_KIND,
+    V105_CARD_KINDS,
+    build_personal_choice_card,
+    build_personal_reminder_confirm_card,
+    build_turtle_final_card,
+    dispatch_v105_card_callback,
+    parse_personal_reminder_due_ms,
+    save_personal_memory_entry,
 )
 from xcsoa_runtime.workspace.live_status_card_trace import build_schema2_status_trace_card
 
@@ -84,6 +97,14 @@ _DEEP_SIGNAL_KEYWORDS: tuple[str, ...] = (
     "证明",
     "检索",
     "查证",
+    "搜索",
+    "搜一下",
+    "查一下",
+    "帮我查",
+    "调研",
+    "详细说说",
+    "深度",
+    "为什么",
     "代码",
     "算法",
     "原理",
@@ -106,6 +127,10 @@ _PREF_INTENT_KEYWORDS: tuple[str, ...] = (
     "个人偏好",
     "修改记忆偏好",
     "打开偏好卡片",
+    "回答风格",
+    "说话方式",
+    "怎么称呼我",
+    "人设设置",
 )
 _PREF_SLOT_LABELS: dict[str, str] = {
     "preferred_address": "称呼方式",
@@ -121,7 +146,7 @@ PERSONAL_STATIC_TOOLS: tuple[dict[str, Any], ...] = (
         "type": "function",
         "function": {
             "name": "personal_memory_search",
-            "description": "Search local MEMORY.md and L1 conversation ledger for personal history clues.",
+            "description": "Search local MEMORY.md and 64-shard conversation ledger for personal history clues.",
             "parameters": {
                 "type": "object",
                 "properties": {"query": {"type": "string"}},
@@ -132,15 +157,15 @@ PERSONAL_STATIC_TOOLS: tuple[dict[str, Any], ...] = (
     {
         "type": "function",
         "function": {
-            "name": "personal_memory_write",
-            "description": "Persist a durable personal preference or fact into PersonVault/owner/MEMORY.md AGENT_CURATED section.",
+            "name": "personal_memory_save",
+            "description": "Persist a durable personal preference, habit, or fact atomically into PersonVault/owner/MEMORY.md.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "content": {"type": "string"},
-                    "category": {"type": "string"},
+                    "fact": {"type": "string"},
+                    "category": {"type": "string", "enum": ["preference", "habit", "project", "memo"]},
                 },
-                "required": ["content"],
+                "required": ["fact"],
             },
         },
     },
@@ -172,13 +197,15 @@ PERSONAL_STATIC_TOOLS: tuple[dict[str, Any], ...] = (
         "type": "function",
         "function": {
             "name": "personal_todo_and_triggers",
-            "description": "Inspect or record personal reminders and local work triggers.",
+            "description": "Propose a confirmable personal reminder card or inspect/update local reminders.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string"},
+                    "action": {"type": "string", "enum": ["propose_reminder", "add", "list", "complete", "cancel"]},
                     "title": {"type": "string"},
                     "id": {"type": "string"},
+                    "due_text": {"type": "string"},
+                    "trigger_at_iso": {"type": "string"},
                     "remind_at": {"type": "string"},
                 },
                 "required": ["action"],
@@ -191,6 +218,38 @@ PERSONAL_STATIC_TOOLS: tuple[dict[str, Any], ...] = (
             "name": "personal_skill_and_mcp_list",
             "description": "List local L4 skills and configured MCP host ports.",
             "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "personal_feishu_react",
+            "description": "Attach a native Feishu emoji reaction receipt to the user message (REACT_ONLY or REACT_AND_REPLY).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "emoji_type": {"type": "string"},
+                    "reply_mode": {"type": "string", "enum": ["REACT_ONLY", "REACT_AND_REPLY"]},
+                },
+                "required": ["emoji_type"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "personal_card_propose",
+            "description": "Propose a 2-4 button Feishu choice card for intent clarification, history disambiguation, or deep escalation.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "prompt": {"type": "string"},
+                    "options": {"type": "array", "items": {"type": "string"}},
+                    "allow_deep_escalate": {"type": "boolean"},
+                    "title": {"type": "string"},
+                },
+                "required": ["prompt", "options"],
+            },
         },
     },
 )
@@ -781,6 +840,14 @@ def _extract_curated_entry_body(line: str) -> str:
     return _MEMORY_ENTRY_PREFIX_RE.sub("", str(line or "").strip()).strip().lower()
 
 
+def _record_turn_evidence(ctx: Mapping[str, Any], lines: list[str]) -> None:
+    tstate = ctx.get("turn_state")
+    if isinstance(tstate, dict) and lines:
+        ev = tstate.setdefault("evidence_lines", [])
+        if isinstance(ev, list):
+            ev.extend(lines[:4])
+
+
 def _exec_memory_search(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[str, Any]:
     query = str(args.get("query") or "").strip()
     data_root = Path(str(ctx.get("data_root") or "."))
@@ -790,28 +857,23 @@ def _exec_memory_search(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict
         for ln in mem_file.read_text(encoding="utf-8", errors="replace").splitlines():
             if ln.lstrip().startswith("- [M") and (not query or query.lower() in ln.lower()):
                 hits.append(ln.strip()[:200])
+    _record_turn_evidence(ctx, [f"本地记忆：{h}" for h in hits[:3]])
     return {"ok": True, "tool": "personal_memory_search", "hits": hits[:8]}
 
 
-def _exec_memory_write(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[str, Any]:
-    body = _normalize_memory_entry_body(str(args.get("content") or ""), str(args.get("category") or ""))
-    if not body:
-        return {"ok": False, "tool": "personal_memory_write", "error": "EMPTY_CONTENT"}
-    data_root = Path(str(ctx.get("data_root") or "."))
-    mem_path = data_root / "PersonVault" / "owner" / "MEMORY.md"
-    existing = mem_path.read_text(encoding="utf-8", errors="replace") if mem_path.is_file() else ""
-    head, bullets = _split_memory_md_sections(existing)
-    norm_key = body.lower()
-    dup = next((ln for ln in bullets if _extract_curated_entry_body(ln) == norm_key), "")
-    if dup:
-        return {"ok": True, "tool": "personal_memory_write", "written": False, "deduplicated": True, "entry": dup, "count": len(bullets), "memory_md_path": str(mem_path)}
+def _exec_memory_save(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[str, Any]:
+    fact = str(args.get("fact") or args.get("content") or "").strip()
+    category = str(args.get("category") or "").strip()
     cfg = ctx.get("config") if isinstance(ctx.get("config"), Mapping) else None
     today = format_local_wall_clock(_now_ms(), cfg=cfg)[:10]
-    new_line = f"- [M{len(bullets) + 1:03d}|AGENT_CURATED|{today}] {body}"
-    kept = [*bullets, new_line][-MAX_CURATED_MEMORY_ENTRIES:]
-    rendered = f"{head}{_MEMORY_CURATED_MARKER}\n" + "\n".join(kept) + "\n"
-    _atomic_write_text_0600(mem_path, rendered)
-    return {"ok": True, "tool": "personal_memory_write", "written": True, "deduplicated": False, "entry": new_line, "count": len(kept), "memory_md_path": str(mem_path)}
+    res = save_personal_memory_entry(ctx.get("data_root") or ".", fact=fact, category=category, today_date=today)
+    tstate = ctx.get("turn_state")
+    if res.get("ok") and res.get("entry_id") and isinstance(tstate, dict):
+        tstate["memory_receipt"] = {"entry_id": res["entry_id"], "fact": res.get("fact", fact)}
+    ledger = ctx.get("ledger")
+    if res.get("ok") and res.get("written") and hasattr(ledger, "record_memory_highlight"):
+        ledger.record_memory_highlight(res["entry_id"], str(res.get("fact") or fact))
+    return {"tool": "personal_memory_save", **res}
 
 
 def _exec_python_eval(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[str, Any]:
@@ -865,7 +927,17 @@ def _sanitize_public_web_hits(raw_hits: Any) -> list[dict[str, str]]:
     return out
 
 
-def _run_default_public_web_probe(query: str) -> tuple[str, list[dict[str, str]]]:
+def _parse_opensearch_hits(parsed: Any) -> list[dict[str, str]]:
+    if not (isinstance(parsed, list) and len(parsed) > 3 and isinstance(parsed[1], list) and isinstance(parsed[3], list)):
+        return []
+    return [{"title": str(t)[:120], "url": str(u)[:180], "snippet": str(t)[:240]} for t, u in zip(parsed[1][:3], parsed[3][:3])]
+
+
+def _run_default_public_web_probe(
+    query: str,
+    *,
+    web_fetch_fn: Callable[[str], Any] | None = None,
+) -> tuple[str, list[dict[str, str]]]:
     from urllib.parse import quote
     from xcsoa_runtime.model_provider.pinned_sni_transport import (
         PinnedTransportError,
@@ -874,14 +946,15 @@ def _run_default_public_web_probe(query: str) -> tuple[str, list[dict[str, str]]
 
     url = f"https://en.wikipedia.org/w/api.php?action=opensearch&limit=3&format=json&search={quote(query)}"
     try:
-        resp = execute_pinned_http_request(url, method="GET", timeout_s=4.0)
-        if resp.status != 200:
-            return "OFFLINE_DEGRADED", []
-        parsed = json.loads(resp.body.decode("utf-8", errors="replace"))
-        titles = parsed[1] if isinstance(parsed, list) and len(parsed) > 3 and isinstance(parsed[1], list) else []
-        urls = parsed[3] if isinstance(parsed, list) and len(parsed) > 3 and isinstance(parsed[3], list) else []
-        hits = [{"title": str(t)[:120], "url": str(u)[:180], "snippet": str(t)[:240]} for t, u in zip(titles[:3], urls[:3])]
-        return "LIVE_OK", hits
+        if callable(web_fetch_fn):
+            raw = web_fetch_fn(url)
+            body_text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+        else:
+            resp = execute_pinned_http_request(url, method="GET", timeout_s=4.0)
+            if resp.status != 200:
+                return "OFFLINE_DEGRADED", []
+            body_text = resp.body.decode("utf-8", errors="replace")
+        return "LIVE_OK", _parse_opensearch_hits(json.loads(body_text))
     except (PinnedTransportError, OSError, ValueError, RuntimeError, TimeoutError):
         return "OFFLINE_DEGRADED", []
 
@@ -910,12 +983,13 @@ def _exec_public_web_search(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> 
     if callable(search_fn):
         try:
             hits = _sanitize_public_web_hits(search_fn(query))
+            _record_turn_evidence(ctx, [f"公开查证：{h['title']} {h['url']}".strip() for h in hits[:3]])
             return {**base, "search_status": "LIVE_OK", "hits": hits}
         except (OSError, ValueError, RuntimeError, TimeoutError):
             return {**base, "search_status": "OFFLINE_DEGRADED", "hits": []}
-    if web_kb is None:
-        return {**base, "search_status": "OFFLINE_DEGRADED", "hits": []}
-    status, hits = _run_default_public_web_probe(query)
+    fetch_fn = ctx.get("web_fetch_fn") if callable(ctx.get("web_fetch_fn")) else None
+    status, hits = _run_default_public_web_probe(query, web_fetch_fn=fetch_fn)
+    _record_turn_evidence(ctx, [f"公开查证：{h['title']} {h['url']}".strip() for h in hits[:3]])
     return {**base, "search_status": status, "hits": hits}
 
 
@@ -1068,6 +1142,99 @@ def claim_due_personal_reminders(
     return claimed
 
 
+def _build_proposed_reminder_todo(
+    title: str,
+    target_id: str,
+    next_seq: int,
+    now_ts: int,
+    tz: datetime.timezone,
+    raw_due: Any,
+    ctx: Mapping[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    new_id = target_id or f"todo_{now_ts}_{next_seq}"
+    created_local = datetime.datetime.fromtimestamp(now_ts / 1000.0, tz=tz).strftime("%Y-%m-%d %H:%M")
+    due_at_ms, remind_at_local, repeat_rule = parse_personal_reminder_due_ms(str(raw_due or ""), now_ts, tz=tz)
+    eff_due = due_at_ms if due_at_ms is not None else (now_ts + 3600_000)
+    eff_label = remind_at_local or datetime.datetime.fromtimestamp(eff_due / 1000.0, tz=tz).strftime("%Y-%m-%d %H:%M")
+    trigger = {
+        "kind": "SCHEDULED_WALL_CLOCK_REMINDER",
+        "due_at_ms": eff_due,
+        "remind_at_local": eff_label,
+        "repeat_rule": repeat_rule,
+        "armed": False,
+        "status": "PENDING_CONFIRM",
+    }
+    item: dict[str, Any] = {
+        "id": new_id,
+        "title": title,
+        "created_at_ms": now_ts,
+        "created_at_local": created_local,
+        "status": "PENDING_CONFIRM",
+        "due_at_ms": eff_due,
+        "remind_at_local": eff_label,
+        "repeat_rule": repeat_rule,
+        "reminded_at_ms": None,
+        "chat_id": str(ctx.get("chat_id") or ctx.get("owner_chat_id") or ""),
+        "owner_open_id": str(ctx.get("owner_open_id") or "ou_owner_01"),
+        "steward_trigger": trigger,
+    }
+    return item, trigger
+
+
+def _handle_propose_reminder_action(
+    data_root: Path,
+    items: list[dict[str, Any]],
+    title: str,
+    target_id: str,
+    now_ts: int,
+    tz: datetime.timezone,
+    args: Mapping[str, Any],
+    ctx: Mapping[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    raw_due = args.get("trigger_at_iso") or args.get("due_text") or args.get("remind_at") or ""
+    item, trigger = _build_proposed_reminder_todo(title, target_id, len(items) + 1, now_ts, tz, raw_due, ctx)
+    items.append(item)
+    _write_personal_todos_atomic_0600(data_root, items)
+    confirm_card = build_personal_reminder_confirm_card(
+        data_root=data_root,
+        todo_item=item,
+        owner_open_id=str(item["owner_open_id"]),
+        explicit_secret=str(ctx.get("pref_hmac_secret") or ""),
+    )
+    tstate = ctx.get("turn_state")
+    if isinstance(tstate, dict):
+        tstate["reminder_card"] = confirm_card
+    return trigger, confirm_card
+
+
+def _apply_todo_mutation_action(
+    action: str,
+    data_root: Path,
+    items: list[dict[str, Any]],
+    title: str,
+    target_id: str,
+    now_ts: int,
+    tz: datetime.timezone,
+    args: Mapping[str, Any],
+    ctx: Mapping[str, Any],
+) -> tuple[dict[str, Any] | None, bool]:
+    if action == "propose_reminder" and title:
+        trig, card = _handle_propose_reminder_action(data_root, items, title, target_id, now_ts, tz, args, ctx)
+        return trig, card is not None
+    if action == "add" and title:
+        raw_due = args.get("remind_at") or args.get("trigger_at_iso") or args.get("due_text")
+        new_item, trig = _build_new_personal_todo(title, target_id, len(items) + 1, now_ts, tz, raw_due)
+        items.append(new_item)
+        _write_personal_todos_atomic_0600(data_root, items)
+        return trig, False
+    status_map = {"complete": "COMPLETED", "done": "COMPLETED", "cancel": "CANCELLED"}
+    if action in status_map and _mutate_personal_todo_status(items, target_id, title, status_map[action]):
+        _write_personal_todos_atomic_0600(data_root, items)
+        ev = _notify_steward_task_completed_best_effort(data_root, ctx, title, target_id) if status_map[action] == "COMPLETED" else None
+        return ev, False
+    return None, False
+
+
 def _exec_todo_and_triggers(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[str, Any]:
     action = str(args.get("action") or "list").strip().lower()
     title = str(args.get("title") or "").strip()[:120]
@@ -1075,18 +1242,9 @@ def _exec_todo_and_triggers(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> 
     data_root = Path(str(ctx.get("data_root") or "."))
     cfg = ctx.get("config") if isinstance(ctx.get("config"), Mapping) else None
     tz = resolve_personal_timezone(cfg)
-    now_ts = _now_ms()
+    now_ts = int(ctx["now_ms"]) if isinstance(ctx.get("now_ms"), (int, float)) else _now_ms()
     items = _load_merged_personal_todos(data_root)
-    steward_ev: dict[str, Any] | None = None
-    if action == "add" and title:
-        new_item, steward_ev = _build_new_personal_todo(title, target_id, len(items) + 1, now_ts, tz, args.get("remind_at"))
-        items.append(new_item)
-        _write_personal_todos_atomic_0600(data_root, items)
-    status_map = {"complete": "COMPLETED", "done": "COMPLETED", "cancel": "CANCELLED"}
-    if action in status_map and _mutate_personal_todo_status(items, target_id, title, status_map[action]):
-        _write_personal_todos_atomic_0600(data_root, items)
-        if status_map[action] == "COMPLETED":
-            steward_ev = _notify_steward_task_completed_best_effort(data_root, ctx, title, target_id)
+    steward_ev, staged = _apply_todo_mutation_action(action, data_root, items, title, target_id, now_ts, tz, args, ctx)
     now_local = datetime.datetime.fromtimestamp(now_ts / 1000.0, tz=tz).strftime("%Y-%m-%d %H:%M")
     return {
         "ok": True,
@@ -1096,6 +1254,7 @@ def _exec_todo_and_triggers(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> 
         "count": len(items),
         "items": _annotate_todo_local_times(items[-10:], tz),
         "steward_trigger": steward_ev,
+        "confirm_card_staged": staged,
     }
 
 
@@ -1106,22 +1265,69 @@ def _exec_skill_and_mcp_list(args: Mapping[str, Any], ctx: Mapping[str, Any]) ->
     return {"ok": True, "tool": "personal_skill_and_mcp_list", "skills": skills[:20], "mcp_enabled": True}
 
 
+_REACTION_EMOJI_MAP: Mapping[str, str] = MappingProxyType({
+    "OK": "OK", "THUMBSUP": "THUMBSUP", "DONE": "DONE", "HEART": "HEART",
+    "HUG": "HUG", "FACEPALM": "FACEPALM", "CRY": "CRY", "SOB": "SOB",
+    "LIKE": "THUMBSUP", "SMILE": "OK",
+})
+
+
+def _exec_feishu_react(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[str, Any]:
+    raw_em = str(args.get("emoji_type") or "OK").strip().upper()
+    emoji_type = _REACTION_EMOJI_MAP.get(raw_em, "OK")
+    raw_mode = str(args.get("reply_mode") or "REACT_ONLY").strip().upper()
+    reply_mode = "REACT_AND_REPLY" if raw_mode == "REACT_AND_REPLY" else "REACT_ONLY"
+    tstate = ctx.get("turn_state")
+    if isinstance(tstate, dict):
+        tstate["reaction"] = {"emoji_type": emoji_type, "reply_mode": reply_mode}
+    return {"ok": True, "tool": "personal_feishu_react", "emoji_type": emoji_type, "reply_mode": reply_mode}
+
+
+def _exec_card_propose(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[str, Any]:
+    prompt = str(args.get("prompt") or "请选择接下来怎么继续：").strip()
+    raw_opts = args.get("options")
+    opts = [str(x).strip() for x in (raw_opts if isinstance(raw_opts, list) else ()) if str(x).strip()]
+    allow_deep = bool(args.get("allow_deep_escalate", True))
+    title = str(args.get("title") or "小乌龟想确认一下你的方向").strip()
+    card = build_personal_choice_card(
+        data_root=ctx.get("data_root") or ".",
+        prompt=prompt,
+        options=opts,
+        owner_open_id=str(ctx.get("owner_open_id") or "ou_owner_01"),
+        chat_id=str(ctx.get("chat_id") or ""),
+        source_message_id=str(ctx.get("message_id") or ""),
+        allow_deep_escalate=allow_deep,
+        title=title,
+        explicit_secret=str(ctx.get("pref_hmac_secret") or ""),
+    )
+    tstate = ctx.get("turn_state")
+    if isinstance(tstate, dict):
+        tstate["choice_card"] = card
+    return {"ok": True, "tool": "personal_card_propose", "options_count": len(opts), "card_staged": True}
+
+
 _TOOL_EXECUTOR_TABLE: dict[str, Callable[[Mapping[str, Any], Mapping[str, Any]], dict[str, Any]]] = {
     "personal_memory_search": _exec_memory_search,
-    "personal_memory_write": _exec_memory_write,
+    "personal_memory_save": _exec_memory_save,
+    "personal_memory_write": _exec_memory_save,
     "personal_python_eval": _exec_python_eval,
     "personal_public_web_search": _exec_public_web_search,
     "personal_todo_and_triggers": _exec_todo_and_triggers,
     "personal_skill_and_mcp_list": _exec_skill_and_mcp_list,
+    "personal_feishu_react": _exec_feishu_react,
+    "personal_card_propose": _exec_card_propose,
 }
 
 _TOOL_DISPLAY_NAMES: dict[str, str] = {
-    "personal_memory_search": "检索本地个人记忆与历史账本",
-    "personal_memory_write": "写入本地 L2 长期个人记忆",
-    "personal_python_eval": "运行受控 Python AST 校验与计算",
-    "personal_public_web_search": "防注入公开网页资料查证",
-    "personal_todo_and_triggers": "同步个人待办工单与提醒",
-    "personal_skill_and_mcp_list": "读取 L4 技能与 MCP 工具目录",
+    "personal_memory_search": "翻看本地个人记忆与历史对话",
+    "personal_memory_save": "记入本地长期记忆",
+    "personal_memory_write": "记入本地长期记忆",
+    "personal_python_eval": "运行受控 Python 演算校验",
+    "personal_public_web_search": "查证公开网页资料",
+    "personal_todo_and_triggers": "整理个人待办与提醒卡片",
+    "personal_skill_and_mcp_list": "查看本地 L4 技能与 MCP 目录",
+    "personal_feishu_react": "贴上飞书表情回应",
+    "personal_card_propose": "准备交互选项卡片",
 }
 
 
@@ -1148,15 +1354,16 @@ def build_personal_status_trace_card(
     step_no: int,
     current_tool: str,
     completed_steps: list[str],
-    model_role: str = "DEEP",
-    fallback_text: str = "正在处理中...",
+    model_role: str = "FAST",
+    fallback_text: str = "",
 ) -> dict[str, Any]:
-    """Build Feishu Schema 2.0 live processing status trace card with 28KB guard."""
+    """Build Feishu Schema 2.0 live Turtle processing status trace card with 28KB guard."""
+    default_txt = {True: "小乌龟正在深度梳理上下文", False: "小乌龟正在理清思路"}[str(model_role or "").upper() == "DEEP"]
     card = build_schema2_status_trace_card(
         {
             "stage": stage,
             "chat_type": "p2p",
-            "text": fallback_text,
+            "text": fallback_text or default_txt,
             "status_trace": {
                 "step_count": int(step_no),
                 "max_steps": MAX_TOOL_STEPS,
@@ -1166,40 +1373,40 @@ def build_personal_status_trace_card(
             },
         }
     )
-    return enforce_card_byte_limit(card, fallback_title="处理状态")
+    return enforce_card_byte_limit(card, fallback_title="小乌龟正在处理")
 
 
 def should_deliver_interactive_card(answer: str, *, model_role: str, used_tools: bool) -> bool:
     clean = str(answer or "")
-    return model_role == "DEEP" or used_tools or ("```" in clean) or len(clean) >= 220 or ("\n|" in clean)
+    return model_role == "DEEP" or used_tools or ("```" in clean) or len(clean) >= 180 or ("\n|" in clean) or ("## " in clean) or ("**" in clean)
 
 
 def build_personal_final_card(
     answer: str,
     *,
-    title: str = "玄武 AI 个人版 · 深度研判",
+    title: str = "",
     model_role: str = "DEEP",
     route_reason: str = "",
+    used_tools: tuple[str, ...] | list[str] = (),
+    evidence_lines: tuple[str, ...] | list[str] = (),
+    memory_receipt: Mapping[str, Any] | None = None,
+    data_root: Path | str = ".",
+    owner_open_id: str = "ou_owner_01",
+    chat_id: str = "",
+    explicit_secret: str = "",
 ) -> dict[str, Any]:
-    """Build Feishu Schema 2.0 final composed/code card enforcing the 28KB UTF-8 limit."""
-    safe_answer = sanitize_code_paths(str(answer or "").strip()) or "已完成处理。"
-    has_code = "```" in safe_answer
-    footer_note = f"模式：{model_role}" + (f" · 路由：{route_reason}" if route_reason else "")
-    if has_code:
-        card = {
-            "schema": "2.0",
-            "header": {"template": "wathet", "title": {"tag": "plain_text", "content": title[:60]}},
-            "body": {
-                "elements": [
-                    {"tag": "markdown", "content": safe_answer[:12000]},
-                    {"tag": "div", "text": {"tag": "plain_text", "content": footer_note}},
-                ]
-            },
-        }
-        return enforce_card_byte_limit(card, fallback_title=title[:60])
-    return render_composed_card(
-        {"title": title[:60], "elements": [{"type": "summary", "label": "运行路由", "value": footer_note}]},
-        safe_answer[:15000],
+    """Build pure Schema 2.0 Turtle wathet markdown card with collapsible drawer (0 raw engineering codes)."""
+    _ = (model_role, route_reason)
+    return build_turtle_final_card(
+        answer,
+        used_tools=used_tools,
+        evidence_lines=evidence_lines,
+        memory_receipt=memory_receipt,
+        data_root=data_root,
+        owner_open_id=owner_open_id,
+        chat_id=chat_id,
+        title_override=title,
+        explicit_secret=explicit_secret,
     )
 
 
@@ -1441,8 +1648,24 @@ def consume_batch_cancel_card_action(
     return _dispatch_batch_cancel_via_kernel_or_local(data_root, action_val, kernel)
 
 
+def _make_v105_registry_handler(card_kind: str) -> Callable[..., dict[str, Any]]:
+    def _handler(*, data_root: Path | str, action_val: Mapping[str, Any], form_value: Mapping[str, Any] | None = None, hmac_secret: str = "") -> dict[str, Any]:
+        _ = form_value
+        return dispatch_v105_card_callback(
+            card_kind,
+            data_root=data_root,
+            val=action_val,
+            load_todos_fn=_load_merged_personal_todos,
+            write_todos_fn=_write_personal_todos_atomic_0600,
+            tz=resolve_personal_timezone(),
+            explicit_secret=hmac_secret,
+        )
+
+    return _handler
+
+
 def register_personal_solo_card_kinds() -> None:
-    """Register Personal Solo Schema 2.0 preference & batch-cancel cards into GLOBAL_CARD_PROTOCOL_REGISTRY."""
+    """Register Personal Solo Schema 2.0 preference, batch-cancel, and v1.0.5 Turtle cards."""
     register_card_kind(
         CardKindSpec(
             kind=PERSONAL_PREFS_CARD_KIND,
@@ -1459,6 +1682,22 @@ def register_personal_solo_card_kinds() -> None:
             fallback_title="已全部清除关闭提醒与飞书日程",
         )
     )
+    v105_specs = (
+        (PERSONAL_RETRY_TURN_CARD_KIND, "小乌龟 · 正在重新处理"),
+        (PERSONAL_REMINDER_CARD_KIND, "小乌龟提醒状态已更新"),
+        (PERSONAL_MEMORY_RECEIPT_KIND, "小乌龟 · 长期记忆状态已更新"),
+        (PERSONAL_CHOICE_CARD_KIND, "小乌龟 · 已收到你的选择"),
+        (PERSONAL_MORNING_CONTINUITY_KIND, "早安 · 话题状态已更新"),
+    )
+    for kind, fb_title in v105_specs:
+        register_card_kind(
+            CardKindSpec(
+                kind=kind,
+                handler=_make_v105_registry_handler(kind),
+                scope_modes=frozenset({"p2p"}),
+                fallback_title=fb_title,
+            )
+        )
 
 
 register_personal_solo_card_kinds()
@@ -1469,9 +1708,17 @@ __all__ = [
     "GLOBAL_CARD_PROTOCOL_REGISTRY",
     "L3_BATCH_CANCEL_CARD_KIND",
     "MAX_TOOL_STEPS",
+    "PERSONAL_CHOICE_CARD_KIND",
+    "PERSONAL_MEMORY_RECEIPT_KIND",
+    "PERSONAL_MORNING_CONTINUITY_KIND",
     "PERSONAL_PREFS_CARD_KIND",
+    "PERSONAL_REMINDER_CARD_KIND",
+    "PERSONAL_RETRY_TURN_CARD_KIND",
     "PERSONAL_STATIC_TOOLS",
     "PersonalAutoStickyCache",
+    "V105_CARD_KINDS",
+    "_load_merged_personal_todos",
+    "_write_personal_todos_atomic_0600",
     "auto_select_personal_slot_role",
     "build_personal_final_card",
     "build_personal_solo_preference_card",

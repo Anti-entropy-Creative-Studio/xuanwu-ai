@@ -6,7 +6,7 @@
   embeddinggemma-300m-qat GGUF (external download, never committed to Git), and offline Retina 2K onboarding MP4.
 #>
 param(
-    [string]$Version = "1.0.4",
+    [string]$Version = "1.0.5",
     [string]$PythonStandaloneUrl = "https://github.com/astral-sh/python-build-standalone/releases/download/20251014/cpython-3.11.14+20251014-x86_64-pc-windows-msvc-install_only.tar.gz",
     [string]$LlamaWinZipUrl = "https://github.com/ggml-org/llama.cpp/releases/download/b13502/llama-b13502-bin-win-cpu-x64.zip",
     [string]$GgufUrl = "https://huggingface.co/ggml-org/embeddinggemma-300m-qat-q8_0-GGUF/resolve/main/embeddinggemma-300m-qat-Q8_0.gguf",

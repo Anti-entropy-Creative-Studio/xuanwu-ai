@@ -58,8 +58,9 @@ def _minimal_png_bytes() -> bytes:
 class Test10PersonalSoloFeishuLiveBugsV104(unittest.TestCase):
     def test_01_public_web_search_graceful_without_ext_module(self) -> None:
         masked = {"xcsoa_ext_public_web_kb": None, "xcsoa_ext_public_web_kb.host_bridge": None}
+        offline_ctx = {"web_fetch_fn": lambda _u: (_ for _ in ()).throw(OSError("offline"))}
         with mock.patch.dict(sys.modules, masked):
-            degraded = execute_personal_tool_call("personal_public_web_search", {"query": "xuanwu cleanroom"}, {})
+            degraded = execute_personal_tool_call("personal_public_web_search", {"query": "xuanwu cleanroom"}, offline_ctx)
             self.assertTrue(degraded.get("ok"))
             self.assertIs(degraded.get("bridge_loaded"), False)
             self.assertEqual(degraded.get("search_status"), "OFFLINE_DEGRADED")
@@ -108,7 +109,7 @@ class Test10PersonalSoloFeishuLiveBugsV104(unittest.TestCase):
         r_fast = build_slot_chat_request(rt_ctx, role="FAST", user_text="记住偏好")
         r_deep = build_slot_chat_request(rt_ctx, role="DEEP", user_text="分析偏好")
         self.assertEqual(compute_static_prefix_sha256(r_fast), compute_static_prefix_sha256(r_deep))
-        self.assertIn("personal_memory_write", [t["function"]["name"] for t in PERSONAL_STATIC_TOOLS])
+        self.assertIn("personal_memory_save", [t["function"]["name"] for t in PERSONAL_STATIC_TOOLS])
 
     def test_03_todo_remind_at_state_first_dispatch_and_no_replay(self) -> None:
         with tempfile.TemporaryDirectory() as td:

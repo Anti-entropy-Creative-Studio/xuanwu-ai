@@ -13,8 +13,8 @@ private let FORBIDDEN_PORTS: Set<Int> = [8000, 1234]
 private let DEFAULT_PERSONAL_ASSET_PORT: UInt16 = 48776
 private let DEFAULT_PERSONAL_EMBEDDING_PORT: Int = 11234
 private let DEFAULT_PERSONAL_KEYCHAIN_SERVICE = "ai.xuanwu.personal.credentials"
-private let BUILTIN_APP_VERSION = "1.0.4"
-private let PERSONAL_VERSION_STR = "1.0.4-personal-solo"
+private let BUILTIN_APP_VERSION = "1.0.5"
+private let PERSONAL_VERSION_STR = "1.0.5-personal-solo"
 private let LOCAL_ASSET_CSP = "frame-ancestors 'none'; frame-src 'none'; child-src 'none'; object-src 'none'; default-src 'self' http://127.0.0.1:48776 http://127.0.0.1:11234 ipc: http://ipc.localhost tauri: data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' http://127.0.0.1:48776 data: blob:; media-src 'self' http://127.0.0.1:48776 data: blob:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:48776 http://127.0.0.1:11234 ipc: http://ipc.localhost"
 
 private let ASSET_MIME_TABLE: [String: String] = [
@@ -2250,7 +2250,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         )
         win.isReleasedWhenClosed = false
         win.delegate = self
-        win.title = "玄武 AI 个人版 (v1.0.4 · Apache-2.0)"
+        win.title = "玄武 AI 个人版 (v1.0.5 · Apache-2.0)"
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         win.titlebarSeparatorStyle = .none

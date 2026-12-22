@@ -4705,7 +4705,7 @@ dependencies = [
 
 [[package]]
 name = "xuanwu_ai_personal_desktop"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "reqwest 0.12.28",
  "rfd",

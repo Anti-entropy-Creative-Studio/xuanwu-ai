@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+from types import MappingProxyType
 from typing import Any, Callable, Mapping, MutableMapping
 import urllib.error
 import urllib.request
@@ -23,6 +24,10 @@ import urllib.request
 from xcsoa_runtime.channels.feishu.card_scope_projector import should_allow_feishu_status_card_patch
 from xcsoa_runtime.channels.feishu.card_signing_helper import stamp_outbound_card_actions
 from xcsoa_runtime.model_provider.dual_track_output_pipeline import converge_transitional_status_card
+from xcsoa_runtime.personal_solo_cards_v105 import (
+    V105_CARD_KINDS,
+    extract_sdk_card_action_payload,
+)
 from xcsoa_runtime.personal_solo_router_and_cards import (
     GLOBAL_CARD_PROTOCOL_REGISTRY,
     L3_BATCH_CANCEL_CARD_KIND,
@@ -129,7 +134,11 @@ def resolve_feishu_open_base(
     domain: str = "",
     env: Mapping[str, str] | None = None,
 ) -> str:
-    """Resolve open API base URL (`https://open.feishu.cn` or `https://open.larksuite.com`)."""
+    """Resolve open API base URL honoring XUANWU_FEISHU_OPEN_BASE_URL or domain table."""
+    eff_env = os.environ if env is None else env
+    raw_base = str(eff_env.get("XUANWU_FEISHU_OPEN_BASE_URL") or (cfg or {}).get("feishu_open_base_url") or "").strip().rstrip("/")
+    if raw_base.startswith(("https://", "http://")):
+        return raw_base
     return FEISHU_OPEN_BASE_BY_DOMAIN[resolve_feishu_domain_key(cfg, domain=domain, env=env)]
 
 
@@ -537,6 +546,61 @@ def _patch_feishu_card(app_id: str, app_secret: str, card_message_id: str, card_
     return ok
 
 
+FEISHU_REACTION_EMOJI_TABLE: Mapping[str, str] = MappingProxyType({
+    "OK": "OK",
+    "THUMBSUP": "THUMBSUP",
+    "DONE": "DONE",
+    "HEART": "HEART",
+    "HUG": "HUG",
+    "FACEPALM": "FACEPALM",
+    "CRY": "CRY",
+    "SOB": "SOB",
+    "LIKE": "THUMBSUP",
+})
+FEISHU_REACTION_PERM_DENY_CODES: frozenset[str] = frozenset({"99991672", "99991663", "99991668", "230002", "230027"})
+
+
+def _react_feishu_message(
+    app_id: str,
+    app_secret: str,
+    message_id: str,
+    emoji_type: str,
+    *,
+    domain: str = "",
+    post_fn: Callable[..., tuple[int, dict[str, Any]]] | None = None,
+) -> tuple[bool, str]:
+    """Attach native Feishu emoji reaction; returns (False, 'PERMISSION_DENIED') when scope missing."""
+    norm_emoji = FEISHU_REACTION_EMOJI_TABLE.get(str(emoji_type or "OK").strip().upper(), "OK")
+    token = _fetch_tenant_token(app_id, app_secret, domain=domain)
+    if not token or not message_id:
+        return False, "TOKEN_OR_MESSAGE_MISSING"
+    url = f"{resolve_feishu_open_base(domain=domain)}/open-apis/im/v1/messages/{message_id}/reactions"
+    sender = post_fn or _http_post_json
+    try:
+        status, body = sender(url, {"reaction_type": {"emoji_type": norm_emoji}}, headers={"Authorization": f"Bearer {token}"}, timeout_s=8.0)
+    except _HTTP_IO_ERRORS:
+        return False, "NETWORK_ERROR"
+    safe_code = _sanitize_feishu_code((body if isinstance(body, Mapping) else {}).get("code"))
+    if int(status) == 200 and safe_code == "0":
+        return True, "OK"
+    if int(status) in (401, 403) or safe_code in FEISHU_REACTION_PERM_DENY_CODES:
+        return False, "PERMISSION_DENIED"
+    return False, safe_code
+
+
+def _delete_feishu_message(app_id: str, app_secret: str, message_id: str, *, domain: str = "") -> bool:
+    """Best-effort retract of a transitional status card when REACT_ONLY succeeds."""
+    token = _fetch_tenant_token(app_id, app_secret, domain=domain)
+    if not token or not message_id:
+        return False
+    url = f"{resolve_feishu_open_base(domain=domain)}/open-apis/im/v1/messages/{message_id}"
+    try:
+        status, body = _http_json_request("DELETE", url, {}, headers={"Authorization": f"Bearer {token}"}, timeout_s=8.0)
+    except _HTTP_IO_ERRORS:
+        return False
+    return int(status) == 200 and _sanitize_feishu_code(body.get("code")) == "0"
+
+
 def _encode_proactive_p2p_body(content_or_card: str | Mapping[str, Any]) -> tuple[str, str]:
     if isinstance(content_or_card, Mapping):
         return "interactive", json.dumps(dict(content_or_card), ensure_ascii=False)
@@ -725,19 +789,16 @@ def _should_patch_personal_card(open_mid: str, res: Mapping[str, Any], *, now_ms
     if not open_mid or not res.get("card_patch"):
         return False
     status = str(res.get("status") or "").upper()
-    is_terminal = status in ("UPDATED", "NO_CHANGE", "CANCELLED", "BATCH_CANCELLED", "BATCH_CANCEL_ABORTED", "DONE", "FAILED")
+    terminal_states = ("UPDATED", "NO_CHANGE", "CANCELLED", "BATCH_CANCELLED", "BATCH_CANCEL_ABORTED", "DONE", "FAILED", "ARMED", "SNOOZED", "COMPLETED", "MEMORY_UNDONE", "CHOICE_SELECTED", "RETRY_QUEUED", "MORNING_CONTINUE", "MORNING_FRESH")
+    is_terminal = status in terminal_states
     ts = _now_ms() if now_ms is None else int(now_ms)
     return _PERSONAL_CARD_PATCH_THROTTLE.allow_patch(open_mid, now_ms=ts, is_terminal=is_terminal)
 
 
-def _extract_card_action_triad(action_payload: Mapping[str, Any]) -> tuple[Mapping[str, Any], Mapping[str, Any], Mapping[str, Any]]:
-    raw_act = action_payload.get("action")
-    action: Mapping[str, Any] = raw_act if isinstance(raw_act, Mapping) else {}
-    raw_val = action.get("value")
-    val: Mapping[str, Any] = raw_val if isinstance(raw_val, Mapping) else {}
-    raw_form = action.get("form_value")
-    form_val: Mapping[str, Any] = raw_form if isinstance(raw_form, Mapping) else {}
-    return action, val, form_val
+def _extract_card_action_triad(action_payload: Any) -> tuple[Mapping[str, Any], Mapping[str, Any], Mapping[str, Any]]:
+    unpacked = extract_sdk_card_action_payload(action_payload)
+    action = unpacked["action"]
+    return action, action["value"], action["form_value"]
 
 
 def _dispatch_registered_personal_card(
@@ -748,12 +809,15 @@ def _dispatch_registered_personal_card(
     form_val: Mapping[str, Any],
     open_mid: str,
     event_nonce: str,
+    actor_id: str,
     card_patch_fn: Callable[[str, str, str, Mapping[str, Any]], bool] | None,
+    *,
+    defer_patch: bool = False,
 ) -> dict[str, Any]:
     explicit_secret = str(runtime_ctx.get("pref_hmac_secret") or "")
     if spec.kind != L3_BATCH_CANCEL_CARD_KIND:
         blocked = _verify_personal_card_action_security(
-            runtime_ctx["data_root"], val, explicit_secret, fallback_nonce=event_nonce,
+            runtime_ctx["data_root"], val, explicit_secret, fallback_nonce=event_nonce, actor_id=actor_id,
         )
         if blocked is not None:
             return blocked
@@ -763,7 +827,7 @@ def _dispatch_registered_personal_card(
         form_value=form_val,
         hmac_secret=explicit_secret,
     )
-    if _should_patch_personal_card(open_mid, res):
+    if (not defer_patch) and _should_patch_personal_card(open_mid, res):
         patcher = card_patch_fn or _patch_feishu_card
         patcher(str(runtime_ctx.get("feishu_app_id") or ""), str(runtime_ctx.get("feishu_app_secret") or ""), open_mid, res["card_patch"])
     _append_highlight_line(store.highlights_path, {"kind": spec.kind.lower(), "status": res.get("status"), "ts_ms": _now_ms()})
@@ -772,21 +836,27 @@ def _dispatch_registered_personal_card(
 
 def handle_personal_card_action(
     runtime_ctx: Mapping[str, Any],
-    action_payload: Mapping[str, Any],
+    action_payload: Any,
     *,
     store: Any,
     card_patch_fn: Callable[[str, str, str, Mapping[str, Any]], bool] | None = None,
+    defer_patch: bool = False,
 ) -> dict[str, Any]:
-    """Fail-Closed Feishu interactive card callback dispatcher (0 hardcoded HMAC defaults)."""
-    action, val, form_val = _extract_card_action_triad(action_payload)
-    open_mid = str(action_payload.get("open_message_id") or "").strip()
-    event_nonce = str(action_payload.get("event_id") or "").strip()
+    """Fail-Closed Feishu interactive card callback dispatcher (supports dict & real lark_oapi SDK objects)."""
+    unpacked = extract_sdk_card_action_payload(action_payload)
+    action = unpacked["action"]
+    val, form_val = action["value"], action["form_value"]
+    open_mid = unpacked["open_message_id"]
+    event_nonce = unpacked["event_id"]
+    actor_id = unpacked["operator_open_id"]
     spec = GLOBAL_CARD_PROTOCOL_REGISTRY.resolve(dict(val))
-    registered_kinds = frozenset({PERSONAL_PREFS_CARD_KIND, L3_BATCH_CANCEL_CARD_KIND})
+    registered_kinds = frozenset({PERSONAL_PREFS_CARD_KIND, L3_BATCH_CANCEL_CARD_KIND}) | V105_CARD_KINDS
     if spec is not None and spec.kind in registered_kinds:
-        return _dispatch_registered_personal_card(runtime_ctx, store, spec, val, form_val, open_mid, event_nonce, card_patch_fn)
+        return _dispatch_registered_personal_card(
+            runtime_ctx, store, spec, val, form_val, open_mid, event_nonce, actor_id, card_patch_fn, defer_patch=defer_patch,
+        )
     blocked = _verify_personal_card_action_security(
-        runtime_ctx["data_root"], val, str(runtime_ctx.get("pref_hmac_secret") or ""), fallback_nonce=event_nonce,
+        runtime_ctx["data_root"], val, str(runtime_ctx.get("pref_hmac_secret") or ""), fallback_nonce=event_nonce, actor_id=actor_id,
     )
     if blocked is not None:
         return blocked
@@ -988,6 +1058,8 @@ __all__ = [
     "FEISHU_DIRECT_NO_PROXY_ENTRIES",
     "FEISHU_OPEN_BASE_BY_DOMAIN",
     "FEISHU_PATCH_URL_TMPL",
+    "FEISHU_REACTION_EMOJI_TABLE",
+    "FEISHU_REACTION_PERM_DENY_CODES",
     "FEISHU_REPLY_URL_TMPL",
     "FEISHU_TENANT_TOKEN_CACHE",
     "FEISHU_TOKEN_DEFAULT_EXPIRE_S",
@@ -1007,6 +1079,7 @@ __all__ = [
     "_classify_feishu_endpoint_body",
     "_classify_token_probe_result",
     "_consume_last_outbound_failure",
+    "_delete_feishu_message",
     "_direct_opener",
     "_dispatch_registered_personal_card",
     "_extract_card_action_triad",
@@ -1022,6 +1095,7 @@ __all__ = [
     "_parse_json_dict_safe",
     "_patch_feishu_card",
     "_probe_outbound_token_if_ws_ok",
+    "_react_feishu_message",
     "_read_status_file_safe",
     "_record_outbound_failure",
     "_reply_feishu_card",

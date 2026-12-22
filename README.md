@@ -1,7 +1,14 @@
-# 玄武 AI 个人版 (Xuanwu AI Personal Solo `v1.0.4-personal-solo` · Apache-2.0)
+# 玄武 AI 个人版 (Xuanwu AI Personal Solo `v1.0.5-personal-solo` · Apache-2.0)
 
 本地优先、零写锁、单主理人专享的个人 AI 认知、情境主动管家与飞书私聊工作台。  
 Local-first, zero-write-lock, single-owner personal AI workbench with contextual proactive steward and Feishu P2P bot integration.
+
+## v1.0.5 「小乌龟」人设、多声部 Schema 2.0 交互卡片与回调全闭环 / What's New in v1.0.5
+
+- **「小乌龟（Turtle）」个人版人设与 8 项双槽零漂移工具**：升级单主理人专属静态系统提示词，保持 FAST / DEEP 双槽 `messages[0] + PERSONAL_STATIC_TOOLS` 0 B 前缀漂移，尾部动态注入本地日期星期锚点。
+- **纯正 Schema 2.0 富文本卡片 + 全档位秒弹思考跳步卡 + 橙色一键重试**：弃用纯文本卡片，统一采用浅天青 `wathet` 真 `markdown` 与折叠参考依据抽屉（零裸星号/井号、零中文斜杠误伤、零 `AUTO_FAST_DEFAULT` 工程码）；FAST 与 DEEP 全档位 `<200ms` 秒弹实时思考与工具跳步状态卡（带单调终态锁），异常超时自动弹出橙色「一键重试本条消息」签名按钮卡。
+- **长连接 SDK 对象回调无损拆包与 `<100ms` 快回包**：兼容 `lark_oapi` 真机 `CallBackAction` 类实例与字典载荷，同步验签回传 `P2CardActionTriggerResponse`，后台线程池异步 PATCH 置灰与模型续跑。
+- **私密提醒胶囊卡 + 5s 心跳主动推送 + 记忆一键撤销 + 意图澄清/08:30 早安接续卡 + 飞书贴表情**：支持双列胶囊提醒确认卡与 `ProactiveOutboxSagaFSM` 幂等主动提醒、`personal_memory_save` 落盘与一键撤销按钮、多选项/升档深查选择卡、单主理人 08:30 昨日未完话题接续卡、飞书原生贴表情（向导 6 项最小权限 JSON 纳入 `im:message.reactions:write_only`，未开权限时自动降级文字回应）、私聊引用原话接续、视觉多模态直传 HTTP 400 自动回退及 `XUANWU_FEISHU_OPEN_BASE_URL` 国际版 Lark 兼容。
 
 ## v1.0.4 Windows 启动修复与安全加固 / What's New in v1.0.4
 
@@ -44,7 +51,7 @@ Local-first, zero-write-lock, single-owner personal AI workbench with contextual
 - **根因**：飞书开放平台对豆包关联账号或部分个人模式飞书号实施应用级出站管控——允许建立 WebSocket 接收入站消息，但在换取 `tenant_access_token` 时以 `21001` 拒绝机器人出站发送。
 - **30 秒自助解决**：
   1. 在飞书客户端或飞书管理后台**免费新建或切换为一个「团队 / 企业组织」身份**；
-  2. 在该团队组织下的飞书开放平台重新创建自建应用，启用机器人能力并导入向导提供的 5 项最小权限 JSON 后发布版本；
+  2. 在该团队组织下的飞书开放平台重新创建自建应用，启用机器人能力并导入向导提供的 6 项最小权限 JSON 后发布版本；
   3. 在向导 Step 2 填入新的 `App ID` 与 `App Secret`，重新完成握手与四项自检即可正常收发。
 
 > **English Note (Feishu Error `21001`)**: Inbound WebSocket connectivity (`CONNECTED`) and outbound `tenant_access_token` issuance / platform delivery confirmation (`Workspace/delivery_receipts.jsonl`) are distinct states. Doubao-linked or restricted personal Feishu accounts may allow WebSocket ingress while blocking outbound bot token issuance with `21001`. Creating or switching to a free Feishu Team / Enterprise Organization tenant and recreating the custom app resolves `21001` within 30 seconds. Undelivered replies are isolated from model history and hybrid recall so subsequent turns never hallucinate previously sent answers.
@@ -74,7 +81,7 @@ pip install -r requirements.txt
 # 等价于：pip install lark-oapi truststore
 ```
 
-- **飞书国际版（Lark）切换**：在 `onboarding_config.json` 中设置 `"feishu_domain": "lark"`，或启动时注入环境变量 `XUANWU_FEISHU_DOMAIN=lark`（自动路由至 `https://open.larksuite.com`）。
+- **飞书国际版（Lark）切换**：在 `onboarding_config.json` 中设置 `"feishu_domain": "lark"` 或 `"feishu_open_base_url": "https://open.larksuite.com"`，或启动时注入环境变量 `XUANWU_FEISHU_OPEN_BASE_URL=https://open.larksuite.com` / `XUANWU_FEISHU_DOMAIN=lark`。
 - **Linux 无桌面钥匙串只读兜底**：当系统钥匙串/凭据库不可用时，可通过环境变量 `XUANWU_MODEL_API_KEY` 与 `XUANWU_FEISHU_APP_SECRET` 仅在内存注入密钥（绝不回写明文 JSON）。
 - **时区偏移覆盖**：可通过 `XUANWU_TZ_OFFSET_HOURS`（如 `8`）或配置项 `tz_offset_hours` 显式指定本地壁钟时区（Linux 裸 UTC 主机未显式配置时默认使用 `UTC+08:00`）。
 

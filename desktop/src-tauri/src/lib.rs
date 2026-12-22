@@ -1,4 +1,4 @@
-//! Xuanwu AI Personal Solo (Apache-2.0) Tauri v2 Cross-Platform Desktop Shell (v1.0.4)
+//! Xuanwu AI Personal Solo (Apache-2.0) Tauri v2 Cross-Platform Desktop Shell (v1.0.5)
 //! Pure table-driven Rust IPC host for Windows / macOS / Linux.
 //! Hard invariants:
 //!   1. Never probes, restarts, or touches resident inference ports :8000 or :1234.
@@ -33,8 +33,8 @@ const DEFAULT_EMBEDDING_PORT: u16 = 11234;
 const DEFAULT_READONLY_BRIDGE_PORT: u16 = 8775;
 const DEFAULT_CONTROL_API_PORT: u16 = 8776;
 const PERSONAL_KEYCHAIN_SERVICE: &str = "ai.xuanwu.personal.credentials";
-const BUILTIN_APP_VERSION: &str = "1.0.4";
-const PERSONAL_VERSION_STR: &str = "1.0.4-personal-solo";
+const BUILTIN_APP_VERSION: &str = "1.0.5";
+const PERSONAL_VERSION_STR: &str = "1.0.5-personal-solo";
 const LOCAL_ASSET_CSP: &str = "frame-ancestors 'none'; frame-src 'none'; child-src 'none'; object-src 'none'; default-src 'self' http://127.0.0.1:48776 http://127.0.0.1:11234 ipc: http://ipc.localhost tauri: data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' http://127.0.0.1:48776 data: blob:; media-src 'self' http://127.0.0.1:48776 data: blob:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:48776 http://127.0.0.1:11234 ipc: http://ipc.localhost";
 const STREAM_CHUNK_BYTES: usize = 131_072;
 
@@ -2807,7 +2807,7 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut tray_builder = TrayIconBuilder::new()
         .icon(icon)
-        .tooltip("玄武 AI 个人版 (v1.0.4 · Apache-2.0)")
+        .tooltip("玄武 AI 个人版 (v1.0.5 · Apache-2.0)")
         .menu(&menu)
         .on_menu_event(|app_handle, event| {
             let id = event.id().as_ref();

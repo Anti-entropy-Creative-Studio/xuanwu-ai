@@ -15,7 +15,8 @@ const FEISHU_PERMISSIONS_JSON = JSON.stringify(
         'im:message.p2p_msg:readonly',
         'im:message:send_as_bot',
         'im:message:update',
-        'im:resource'
+        'im:resource',
+        'im:message.reactions:write_only'
       ],
       user: []
     }
@@ -222,7 +223,7 @@ class PersonalOnboardingWizard {
     return api;
   }
 
-  aclWarning = '桌面端权限阻止了检查更新，尚未查询 GitHub 发布源。请前往 GitHub 开源发布页下载新版 Windows 桌面安装包（v1.0.4 .exe）覆盖升级，零损本地账本与系统钥匙串。';
+  aclWarning = '桌面端权限阻止了检查更新，尚未查询 GitHub 发布源。请前往 GitHub 开源发布页下载新版 Windows 桌面安装包（v1.0.5 .exe）覆盖升级，零损本地账本与系统钥匙串。';
 
   stepNames = ['paths', 'embedding', 'model', 'feishu'];
   expected = ['1_paths_and_single_instance', '2_embedding_768d', '3_primary_model', '4_feishu_handshake'];
@@ -297,7 +298,7 @@ class PersonalOnboardingWizard {
       busy: false,
       channel: 'stable',
       githubRepo: 'Anti-entropy-Creative-Studio/xuanwu-ai',
-      currentVersion: '1.0.4-personal-solo',
+      currentVersion: '1.0.5-personal-solo',
       latestVersion: '',
       activeTag: 'builtin',
       previousTag: '',
@@ -1012,8 +1013,8 @@ class PersonalOnboardingWizard {
         </div>
         <div class="xw-ob-status-box">
           <div>
-            <strong>飞书开放平台最小权限集（仅个人私聊与实时卡片刷新 5 项）</strong>
-            <div style="font-size:11.8px;opacity:0.78;margin-top:2px;">im:message · im:message.p2p_msg:readonly · im:message:send_as_bot · im:message:update · im:resource</div>
+            <strong>飞书开放平台最小权限集（仅个人私聊、实时卡片与表情回应 6 项）</strong>
+            <div style="font-size:11.8px;opacity:0.78;margin-top:2px;">im:message · im:message.p2p_msg:readonly · im:message:send_as_bot · im:message:update · im:resource · im:message.reactions:write_only</div>
             <div style="font-size:11.5px;opacity:0.74;margin-top:2px;">长连接事件与回调请同时勾选：im.message.receive_v1（接收消息）与 card.action.trigger（卡片交互回调）</div>
           </div>
           <button id="xwObCopyPermsBtn" type="button" class="xw-ob-btn-primary">

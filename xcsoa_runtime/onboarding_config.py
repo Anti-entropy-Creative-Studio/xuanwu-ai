@@ -64,6 +64,7 @@ FEISHU_MINIMAL_SCOPES: tuple[str, ...] = (
     "im:message:send_as_bot",
     "im:message:update",
     "im:resource",
+    "im:message.reactions:write_only",
 )
 
 MODEL_PRESETS: dict[str, dict[str, Any]] = {
