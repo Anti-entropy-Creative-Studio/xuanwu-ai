@@ -105,7 +105,7 @@ jobs:
           notes = "\n".join([
               f"## Xuanwu AI Personal Solo `{tag}`",
               "",
-              "- **修复 Windows 启动闪退 P0（`WIN-BOOT-06`）**：双 Tauri 配置（`tauri.conf.json` 与 `tauri.windows.conf.json`）锁死 `app.windows[0].create = false` 与 `app.security = {\"capabilities\": [\"default\"], \"csp\": null}`，彻底消除 `a webview with label 'main' already exists (exit 101)`；主窗 `.build()?` 成功后才派生后台向量与守护线程，避免建窗异常时遗留后台孤儿线程；NSIS 预安装与预卸载钩子补齐 `xuanwu_ai_personal_desktop.exe` 进程清理，支持从 `v1.0.1 / v1.0.2 / v1.0.3` 无损覆盖升级（0 字节触碰 `PersonVault`、`ledger.db`、`MEMORY.md` 与系统钥匙串）。",
+              "- **修复 Windows 启动闪退 P0（`WIN-BOOT-06`）与主线程防假死**：双 Tauri 配置（`tauri.conf.json` 与 `tauri.windows.conf.json`）锁死 `app.windows[0].create = false` 与 `app.security = {\"capabilities\": [\"default\"], \"csp\": null}`，彻底消除 `a webview with label 'main' already exists (exit 101)`；9 项文件/子进程/网络/凭据 I/O 宿主命令全面升级为 `#[tauri::command(async)]` 派发至 Tokio 线程池（保留 `xuanwu_export_file` 原生文件对话框），彻底消除 Windows 主线程阻塞未响应；`bound_capability` 补齐无尾部斜杠 `http://127.0.0.1:<port>` Origin ACL；主窗 `.build()?` 成功后才派生后台向量与守护线程；NSIS 预安装/预卸载钩子补齐 `xuanwu_ai_personal_desktop.exe` 进程清理；并经由 GitHub Actions 云端 Windows 真机冷启动 `:48776` 冒烟门禁验证，支持从 `v1.0.1 / v1.0.2 / v1.0.3` 无损覆盖升级（0 字节触碰 `PersonVault`、`ledger.db`、`MEMORY.md` 与系统钥匙串）。",
               "- **3 秒免重装热更（`min_shell_version: \"1.0.3\"`）**：macOS `v1.0.3` 原生壳用户打开应用 1.8 秒后顶栏一键完成 3 秒热更；Windows 用户请直接下载安装下方 `Xuanwu_AI_Personal_v1.0.4_windows_x64_setup.exe`。",
               "- **核心特性（继承自 v1.0.3）**：",
               "  - **情境主动管家（`xcsoa_runtime/steward/`）**：刚背完单词/完成任务即刻触发轻量关怀，饭点/晚安由侧车结合 F0 长期记忆动态推演具体茶饮与菜品（0 条硬编码死菜名）；",
@@ -185,6 +185,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Tauri CLI v2 (prebuilt binary)
         run: npm install -g @tauri-apps/cli@2
+      - name: Run Rust unit tests (cargo test --lib)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path "desktop/tauri_dist" | Out-Null
+          Copy-Item -Force "portal/dist/xuanwu_portal_v3_8_personal_solo_apache2.html" "desktop/tauri_dist/index.html"
+          Push-Location "desktop/src-tauri"
+          try {
+            cargo test --lib
+            if ($LASTEXITCODE -ne 0) { throw "CARGO_TEST_FAILED:$LASTEXITCODE" }
+          } finally {
+            Pop-Location
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "desktop/tauri_dist"
+          }
       - name: Build Windows NSIS All-in-One Installer (.exe) with real Retina 2K video
         shell: pwsh
         run: |
@@ -193,6 +207,64 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($Ver)) { $Ver = "1.0.4" }
           ./packaging/windows_nsis/build_windows_all_in_one.ps1 -Version $Ver
           Get-FileHash -Algorithm SHA256 desktop/dist_bundles/Xuanwu_AI_Personal_*_windows_x64_setup.exe | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path -Leaf $_.Path)" } | Set-Content -Encoding utf8 desktop/dist_bundles/SHA256SUMS_WINDOWS.txt
+      - name: Windows real-machine cold-boot smoke gate (127.0.0.1:48776)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $SmokeDir = Join-Path $env:RUNNER_TEMP "xw_boot_smoke"
+          if (Test-Path $SmokeDir) { Remove-Item -Recurse -Force $SmokeDir }
+          New-Item -ItemType Directory -Force -Path $SmokeDir | Out-Null
+          $StderrLog = Join-Path $env:RUNNER_TEMP "xw_boot_smoke_stderr.log"
+          $StdoutLog = Join-Path $env:RUNNER_TEMP "xw_boot_smoke_stdout.log"
+          if (Test-Path $StderrLog) { Remove-Item -Force $StderrLog }
+          if (Test-Path $StdoutLog) { Remove-Item -Force $StdoutLog }
+          $ExePath = (Resolve-Path "desktop/src-tauri/target/release/xuanwu_ai_personal_desktop.exe").Path
+          $ResDir = (Resolve-Path "packaging/windows_nsis/staging").Path
+          $env:XUANWU_DATA_DIR = $SmokeDir
+          $env:XUANWU_RESOURCES_DIR = $ResDir
+          $proc = Start-Process -FilePath $ExePath -RedirectStandardError $StderrLog -RedirectStandardOutput $StdoutLog -PassThru
+          $ok = $false
+          try {
+            for ($i = 0; $i -lt 24; $i++) {
+              Start-Sleep -Milliseconds 500
+              if ($proc.HasExited) {
+                $errText = if (Test-Path $StderrLog) { Get-Content -Raw -Path $StderrLog } else { "" }
+                $errText = $errText -replace '(?i)(Bearer\s+|api[_-]?key\s*[:=]\s*|secret\s*[:=]\s*)\S+', '$1[REDACTED]'
+                Write-Error "WIN_BOOT_SMOKE_EXITED_EARLY exit=$($proc.ExitCode) stderr=$errText"
+                exit 1
+              }
+              try {
+                $resp = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:48776/index.html" -TimeoutSec 2
+                if ($resp.StatusCode -eq 200 -and $resp.Content -match "1\.0\.4-personal-solo") {
+                  Start-Sleep -Seconds 1
+                  if ($proc.HasExited) {
+                    $errText = if (Test-Path $StderrLog) { Get-Content -Raw -Path $StderrLog } else { "" }
+                    $errText = $errText -replace '(?i)(Bearer\s+|api[_-]?key\s*[:=]\s*|secret\s*[:=]\s*)\S+', '$1[REDACTED]'
+                    Write-Error "WIN_BOOT_SMOKE_EXITED_AFTER_HTTP exit=$($proc.ExitCode) stderr=$errText"
+                    exit 1
+                  }
+                  $ok = $true
+                  Write-Host "WIN_BOOT_SMOKE_PASS pid=$($proc.Id) status=$($resp.StatusCode) bytes=$($resp.Content.Length)"
+                  break
+                }
+              } catch {
+              }
+            }
+            if (-not $ok) {
+              $errText = if (Test-Path $StderrLog) { Get-Content -Raw -Path $StderrLog } else { "" }
+              $errText = $errText -replace '(?i)(Bearer\s+|api[_-]?key\s*[:=]\s*|secret\s*[:=]\s*)\S+', '$1[REDACTED]'
+              Write-Error "WIN_BOOT_SMOKE_TIMEOUT_12S hasExited=$($proc.HasExited) stderr=$errText"
+              exit 1
+            }
+          } finally {
+            if ($proc -and -not $proc.HasExited) {
+              & taskkill /F /T /PID $proc.Id 2>$null | Out-Null
+              try { $proc.WaitForExit(3000) | Out-Null } catch {}
+            }
+            if (Test-Path $SmokeDir) { Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $SmokeDir }
+            if (Test-Path $StderrLog) { Remove-Item -Force -ErrorAction SilentlyContinue $StderrLog }
+            if (Test-Path $StdoutLog) { Remove-Item -Force -ErrorAction SilentlyContinue $StdoutLog }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: xuanwu-personal-windows-x64-exe

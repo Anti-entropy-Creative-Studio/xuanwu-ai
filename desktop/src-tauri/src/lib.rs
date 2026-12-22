@@ -774,6 +774,7 @@ fn bound_capability(port: u16) -> Result<tauri::ipc::CapabilityBuilder, Box<dyn 
     let mut cap = tauri::ipc::CapabilityBuilder::new("bound-main")
         .window("main")
         .local(false)
+        .remote(format!("http://127.0.0.1:{}", port))
         .remote(format!("http://127.0.0.1:{}/", port))
         .remote(format!("http://127.0.0.1:{}/index.html", port));
     for permission in local["permissions"].as_array().ok_or("INVALID_PERMISSIONS")? {
@@ -1887,7 +1888,7 @@ fn handle_personal_selfcheck(params: &BTreeMap<String, Value>) -> Value {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn xuanwu_readonly_get(route: String, params: Option<BTreeMap<String, Value>>) -> Result<Value, String> {
     if route.contains(":8000") || route.contains(":1234") {
         return Err("FORBIDDEN_RESIDENT_PORT".to_string());
@@ -2074,7 +2075,7 @@ fn win32_cred_delete(target: &str) -> bool {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn xuanwu_keychain_get(service: String, account: String) -> Result<String, String> {
     let svc = if service.is_empty() { PERSONAL_KEYCHAIN_SERVICE.to_string() } else { service };
     #[cfg(target_os = "macos")]
@@ -2100,7 +2101,7 @@ fn xuanwu_keychain_get(service: String, account: String) -> Result<String, Strin
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn xuanwu_keychain_set(service: String, account: String, value: String) -> Result<bool, String> {
     let svc = if service.is_empty() { PERSONAL_KEYCHAIN_SERVICE.to_string() } else { service };
     #[cfg(target_os = "macos")]
@@ -2123,7 +2124,7 @@ fn xuanwu_keychain_set(service: String, account: String, value: String) -> Resul
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn xuanwu_keychain_delete(service: String, account: String) -> Result<bool, String> {
     let svc = if service.is_empty() { PERSONAL_KEYCHAIN_SERVICE.to_string() } else { service };
     #[cfg(target_os = "macos")]
@@ -2202,7 +2203,7 @@ fn xuanwu_export_file(filename: String, content: String, mime: Option<String>) -
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn xuanwu_live_state_subscribe(app: tauri::AppHandle, params: Option<BTreeMap<String, Value>>) -> Result<Value, String> {
     let snapshot = xuanwu_readonly_get("/api/readonly/weekly-report-state".to_string(), params)?;
     emit_weekly_snapshot(&app, &snapshot)?;
@@ -2662,23 +2663,23 @@ fn reload_switched(app: tauri::AppHandle, result: &Value) {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn xuanwu_updater_check(payload: Option<Value>) -> Result<Value, String> {
     let body = payload.unwrap_or_else(|| Value::Object(Map::new()));
     run_personal_updater_cli("check", &body)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn xuanwu_updater_apply_fast(app: tauri::AppHandle, payload: Option<Value>) -> Result<Value, String> {
     change_personal_release(app, "apply-fast", payload.unwrap_or_default())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn xuanwu_updater_rollback(app: tauri::AppHandle, payload: Option<Value>) -> Result<Value, String> {
     change_personal_release(app, "rollback", payload.unwrap_or_default())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn xuanwu_memory_md_save_user_edit(payload: Value) -> Result<Value, String> {
     let res_dir = resolve_resources_dir();
     let py_bin = resolve_bundled_python(&res_dir);

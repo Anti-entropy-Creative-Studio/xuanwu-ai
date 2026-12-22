@@ -1,10 +1,11 @@
-"""E2E Proof 06: Tauri 2.13 10-command ACL, WIN-BOOT-06 create=false gate, esbuild Portal v3.8 v1.0.4 HIG 6/6, and 3s hotpatch updater."""
+"""E2E Proof 06: Tauri 2.13 10-command async ACL, WIN-BOOT-06 create=false gate, esbuild Portal v3.8 v1.0.4 HIG 6/6, and 3s hotpatch updater."""
 from __future__ import annotations
 
 import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import tempfile
 import unittest
 import zipfile
@@ -28,6 +29,7 @@ EXPECTED_TAURI_COMMANDS = (
     "xuanwu_updater_check",
     "xuanwu_updater_rollback",
 )
+EXPECTED_ASYNC_COMMANDS = tuple(c for c in EXPECTED_TAURI_COMMANDS if c != "xuanwu_export_file")
 
 
 class Test06DesktopAclPortalV38AndHotpatchUpdater(unittest.TestCase):
@@ -45,7 +47,7 @@ class Test06DesktopAclPortalV38AndHotpatchUpdater(unittest.TestCase):
         self.assertIn("@supports", html)
         self.assertIn("prefers-reduced-transparency", html)
 
-    def test_tauri_dual_configs_spawn_order_and_nsis_hooks(self) -> None:
+    def test_tauri_dual_configs_async_commands_origin_and_nsis_hooks(self) -> None:
         for cfg_path in (
             REPO_ROOT / "desktop/src-tauri/tauri.conf.json",
             REPO_ROOT / "packaging/windows_nsis/tauri.windows.conf.json",
@@ -58,11 +60,20 @@ class Test06DesktopAclPortalV38AndHotpatchUpdater(unittest.TestCase):
             self.assertEqual(cfg["app"]["security"].get("capabilities"), ["default"])
             self.assertIsNone(cfg["app"]["security"].get("csp"))
         rust = (REPO_ROOT / "desktop/src-tauri/src/lib.rs").read_text(encoding="utf-8")
+        all_cmds = re.findall(r"#\[tauri::command(?:\(async\))?\]\s*fn (\w+)", rust)
+        async_cmds = re.findall(r"#\[tauri::command\(async\)\]\s*fn (\w+)", rust)
+        self.assertCountEqual(all_cmds, EXPECTED_TAURI_COMMANDS)
+        self.assertCountEqual(async_cmds, EXPECTED_ASYNC_COMMANDS)
+        self.assertIn('.remote(format!("http://127.0.0.1:{}", port))', rust)
+        self.assertEqual(rust.count(".remote("), 3)
         self.assertLess(rust.index(".build()?;"), rust.index("start_bundled_embedding_if_needed(&res_for_bg)"))
         self.assertNotRegex(rust, r"else\s+if\b|[\U0001f300-\U0001faff\u60a8]")
         nsi = (REPO_ROOT / "packaging/windows_nsis/installer_hooks.nsi").read_text(encoding="utf-8")
         self.assertIn("xuanwu_ai_personal_desktop.exe", nsi)
         self.assertEqual(nsi.count("xuanwu_ai_personal_desktop.exe"), 2)
+        wf = (REPO_ROOT / ".github/workflows/release_personal_dmg_exe.yml").read_text(encoding="utf-8")
+        self.assertIn("XUANWU_DATA_DIR", wf)
+        self.assertIn("http://127.0.0.1:48776/index.html", wf)
 
     def test_hotpatch_overlay_apply_and_one_click_rollback(self) -> None:
         with tempfile.TemporaryDirectory() as td:

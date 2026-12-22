@@ -5,8 +5,8 @@ Local-first, zero-write-lock, single-owner personal AI workbench with contextual
 
 ## v1.0.4 Windows 启动修复与安全加固 / What's New in v1.0.4
 
-- **修复 Windows 启动闪退 P0（`WIN-BOOT-06`）**：双 Tauri 配置（`tauri.conf.json` 与 `tauri.windows.conf.json`）强制锁死 `app.windows[0].create = false` 与 `app.security = {"capabilities": ["default"], "csp": null}`，避免 Tauri v2 自动预建 `main` 窗口与手动零信任建窗冲突导致 `a webview with label 'main' already exists (exit 101)`。
-- **建窗优先与 NSIS 覆盖安装加固**：`setup_desktop` 将后台向量与守护线程派生后移至主窗 `.build()?` 成功之后，消除建窗失败时的孤儿后台线程；NSIS 预安装与预卸载钩子补齐 `xuanwu_ai_personal_desktop.exe` 进程回收，100% 保留本地 `ledger.db` 与 `MEMORY.md`，兼容从 `v1.0.1 / v1.0.2 / v1.0.3` 直接覆盖升级。
+- **修复 Windows 启动闪退 P0（`WIN-BOOT-06`）与主线程防假死**：双 Tauri 配置（`tauri.conf.json` 与 `tauri.windows.conf.json`）强制锁死 `app.windows[0].create = false` 与 `app.security = {"capabilities": ["default"], "csp": null}`，消除 `a webview with label 'main' already exists (exit 101)`；9 项 I/O 宿主命令升级为 `#[tauri::command(async)]`（保留 `xuanwu_export_file` 原生文件对话框）防止阻塞 Win32 主事件循环；`bound_capability` 补齐无尾部斜杠 `http://127.0.0.1:<port>` Origin ACL。
+- **建窗优先、NSIS 覆盖安装加固与云端真机冒烟**：`setup_desktop` 将后台向量与守护线程派生后移至主窗 `.build()?` 成功之后，消除建窗失败时的孤儿后台线程；NSIS 预安装与预卸载钩子补齐 `xuanwu_ai_personal_desktop.exe` 进程回收（100% 保留 `ledger.db` 与 `MEMORY.md`），并由 GitHub Actions Windows 真机冷启动 `:48776` 冒烟门禁把关，兼容从 `v1.0.1 / v1.0.2 / v1.0.3` 直接覆盖升级。
 
 ## v1.0.3 核心升级 / What's New in v1.0.3
 
