@@ -10,8 +10,9 @@ from xcsoa_runtime.execution.python_tool import decode_source, source_language
 # component can disclose a private Windows share or the rest of a filename.
 _LOCAL_PATH = re.compile(
     r"(?i)(?:(?<![a-z0-9])(?:file|smb|vscode(?:-remote)?)(?::|%3a)(?:[/\\]|%2f|%5c)|"
-    r"(?<![a-z0-9_])[a-z]:(?:[/\\]|%5c|%2f)|(?<=:)/(?![/\s*])|"
-    r"(?<![a-z0-9_./:])(?:\\\\|//|~[a-z0-9_-]*[/\\]|%(?:2f|5c)|/(?![\s/*])))")
+    r"(?<![a-z0-9_])[a-z]:(?:\\|%5c|/)|"
+    r"(?<![a-z0-9_./:])(?:\\\\|~[a-z0-9_-]*[/\\]|"
+    r"/(?:Users|home|var|tmp|private|working_dir|opt|etc|Library|usr|root|Volumes|System|Applications)(?:/|\\|\b)))")
 _PREVIEW = 1200
 
 

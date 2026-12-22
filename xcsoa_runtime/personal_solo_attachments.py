@@ -10,6 +10,7 @@ Zero elif, <= 4 AST branches per function, zero SQL DDL, zero bare except, zero 
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
@@ -25,6 +26,7 @@ from xcsoa_runtime.personal_solo_security import (
     _direct_opener,
     _fetch_tenant_token,
     _parse_json_dict_safe,
+    resolve_feishu_open_base,
 )
 
 _FEISHU_RESOURCE_URL_TMPL = "https://open.feishu.cn/open-apis/im/v1/messages/{message_id}/resources/{file_key}?type={res_type}"
@@ -207,11 +209,100 @@ def _extract_personal_attachment_summary(
     return None
 
 
-def _download_feishu_resource_bytes(app_id: str, app_sec: str, message_id: str, res_key: str, kind: str) -> tuple[bytes | None, str]:
-    token = _fetch_tenant_token(app_id, app_sec)
+_VISION_MODEL_TOKENS: tuple[str, ...] = (
+    "-vl",
+    "vl-",
+    "gpt-4o",
+    "claude-3",
+    "claude-4",
+    "gemini",
+    "pixtral",
+)
+_IMAGE_MIME_BY_FMT: Mapping[str, str] = {
+    "PNG": "image/png",
+    "JPEG": "image/jpeg",
+    "JPG": "image/jpeg",
+    "WEBP": "image/webp",
+    "GIF": "image/gif",
+}
+
+
+def is_vision_capable_model(model_name: str, cfg: Mapping[str, Any] | None = None) -> bool:
+    if isinstance(cfg, Mapping) and cfg.get("supports_vision") is True:
+        return True
+    low = str(model_name or "").strip().lower()
+    return any(tok in low for tok in _VISION_MODEL_TOKENS)
+
+
+def prepare_sanitized_image_attachment(raw_bytes: bytes | None) -> dict[str, Any] | None:
+    from xcsoa_runtime.media.safe_public_image_fetcher import SafeImageRejectedError
+
+    if raw_bytes is None:
+        return None
+    try:
+        fmt, w, h, clean_bytes = _sanitize_image_with_fallback(raw_bytes)
+    except (SafeImageRejectedError, ValueError, OSError):
+        return None
+    mime = _IMAGE_MIME_BY_FMT.get(str(fmt).upper(), "image/png")
+    b64 = base64.b64encode(clean_bytes).decode("ascii")
+    return {
+        "fmt": str(fmt),
+        "width": int(w),
+        "height": int(h),
+        "mime": mime,
+        "sha_prefix": hashlib.sha256(clean_bytes).hexdigest()[:12],
+        "data_url": f"data:{mime};base64,{b64}",
+    }
+
+
+def extract_sanitized_image_from_inbound(
+    raw_content: str,
+    msg_type: str,
+    attachment_bytes: bytes | None,
+    data_root: str | Path | None,
+) -> dict[str, Any] | None:
+    if str(msg_type or "").strip().lower() != "image":
+        return None
+    obj = _parse_json_dict_safe(raw_content)
+    resolved = _resolve_sandboxed_attachment_bytes(obj, attachment_bytes, data_root)
+    return prepare_sanitized_image_attachment(resolved)
+
+
+def format_user_turn_content_for_slot(
+    tail_text: str,
+    image_meta: Mapping[str, Any] | None,
+    *,
+    model_name: str = "",
+    cfg: Mapping[str, Any] | None = None,
+) -> str | list[dict[str, Any]]:
+    if not image_meta:
+        return tail_text
+    if is_vision_capable_model(model_name, cfg):
+        return [
+            {"type": "text", "text": tail_text},
+            {"type": "image_url", "image_url": {"url": str(image_meta.get("data_url") or "")}},
+        ]
+    notice = (
+        f"[当前所配模型 {model_name or 'unknown'} 为纯文本接口，不支持图像视觉输入；"
+        f"图片已接收并通过安全校验 ({image_meta.get('fmt', 'IMG')} {image_meta.get('width', 0)}x{image_meta.get('height', 0)})]"
+    )
+    return f"{tail_text}\n\n{notice}"
+
+
+def _download_feishu_resource_bytes(
+    app_id: str,
+    app_sec: str,
+    message_id: str,
+    res_key: str,
+    kind: str,
+    *,
+    domain: str = "",
+) -> tuple[bytes | None, str]:
+    token = _fetch_tenant_token(app_id, app_sec, domain=domain)
     if not token:
         return None, ""
-    url = _FEISHU_RESOURCE_URL_TMPL.format(message_id=message_id, file_key=res_key, res_type=kind)
+    base = resolve_feishu_open_base(domain=domain)
+    url = f"{base}/open-apis/im/v1/messages/{message_id}/resources/{res_key}?type={kind}"
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"}, method="GET")
     try:
         with _direct_opener().open(req, timeout=8.0) as resp:
@@ -236,7 +327,8 @@ def _fetch_feishu_message_resource_if_configured(
     res_key = str(obj.get("file_key") or obj.get("image_key") or "").strip()
     if not (app_id and app_sec and res_key) or not bool(runtime_ctx.get("enable_live_resource_fetch")):
         return None, ""
-    return _download_feishu_resource_bytes(app_id, app_sec, message_id, res_key, kind)
+    dom = str(runtime_ctx.get("feishu_domain") or "")
+    return _download_feishu_resource_bytes(app_id, app_sec, message_id, res_key, kind, domain=dom)
 
 
 def _parse_inbound_content(
@@ -278,4 +370,8 @@ __all__ = [
     "_fetch_feishu_message_resource_if_configured",
     "_parse_inbound_content",
     "_resolve_sandboxed_attachment_bytes",
+    "extract_sanitized_image_from_inbound",
+    "format_user_turn_content_for_slot",
+    "is_vision_capable_model",
+    "prepare_sanitized_image_attachment",
 ]

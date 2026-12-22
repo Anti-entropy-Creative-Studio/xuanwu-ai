@@ -1,0 +1,5 @@
+# Minimal runtime dependencies for Xuanwu AI Personal Solo CLI / headless Linux mode.
+# Desktop installers (.dmg / .exe) already bundle a portable Python 3.11 runtime with these packages.
+lark-oapi>=1.3.0
+# Optional (recommended on macOS/Windows/Linux corporate TLS networks for OS native root CA store):
+truststore>=0.9.0

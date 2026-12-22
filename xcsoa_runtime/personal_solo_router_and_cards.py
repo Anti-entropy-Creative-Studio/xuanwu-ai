@@ -22,6 +22,7 @@ import operator
 import os
 from pathlib import Path
 import re
+import sys
 import tempfile
 import time
 from typing import Any, Callable, Mapping
@@ -131,6 +132,21 @@ PERSONAL_STATIC_TOOLS: tuple[dict[str, Any], ...] = (
     {
         "type": "function",
         "function": {
+            "name": "personal_memory_write",
+            "description": "Persist a durable personal preference or fact into PersonVault/owner/MEMORY.md AGENT_CURATED section.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "content": {"type": "string"},
+                    "category": {"type": "string"},
+                },
+                "required": ["content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "personal_python_eval",
             "description": "Validate Python syntax via AST and compute bounded read-only expressions safely.",
             "parameters": {
@@ -159,7 +175,12 @@ PERSONAL_STATIC_TOOLS: tuple[dict[str, Any], ...] = (
             "description": "Inspect or record personal reminders and local work triggers.",
             "parameters": {
                 "type": "object",
-                "properties": {"action": {"type": "string"}, "title": {"type": "string"}},
+                "properties": {
+                    "action": {"type": "string"},
+                    "title": {"type": "string"},
+                    "id": {"type": "string"},
+                    "remind_at": {"type": "string"},
+                },
                 "required": ["action"],
             },
         },
@@ -177,6 +198,85 @@ PERSONAL_STATIC_TOOLS: tuple[dict[str, Any], ...] = (
 
 def _now_ms() -> int:
     return int(time.time() * 1000)
+
+
+def _parse_tz_offset_hours(raw: Any) -> float | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    try:
+        hours = float(text)
+    except ValueError:
+        return None
+    return hours if -12.0 <= hours <= 14.0 else None
+
+
+def resolve_personal_timezone(
+    cfg: Mapping[str, Any] | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> datetime.timezone:
+    """Resolve user local timezone, defaulting bare Linux UTC hosts to UTC+08:00."""
+    eff_env = os.environ if env is None else env
+    override = _parse_tz_offset_hours(eff_env.get("XUANWU_TZ_OFFSET_HOURS"))
+    if override is not None:
+        return datetime.timezone(datetime.timedelta(hours=override))
+    cfg_hours = _parse_tz_offset_hours((cfg or {}).get("tz_offset_hours"))
+    if cfg_hours is not None:
+        return datetime.timezone(datetime.timedelta(hours=cfg_hours))
+    local_offset = datetime.datetime.now().astimezone().utcoffset()
+    if local_offset is None or (sys.platform.startswith("linux") and local_offset == datetime.timedelta(0)):
+        return TZ_CN
+    return datetime.timezone(local_offset)
+
+
+def _format_utc_offset(offset: datetime.timedelta | None) -> str:
+    total_mins = int((offset or datetime.timedelta(hours=8)).total_seconds() // 60)
+    sign = "+" if total_mins >= 0 else "-"
+    abs_mins = abs(total_mins)
+    return f"UTC{sign}{abs_mins // 60:02d}:{abs_mins % 60:02d}"
+
+
+def format_local_wall_clock(
+    ts_ms: int | None = None,
+    *,
+    cfg: Mapping[str, Any] | None = None,
+    env: Mapping[str, str] | None = None,
+) -> str:
+    tz = resolve_personal_timezone(cfg, env=env)
+    sec = (_now_ms() if ts_ms is None else int(ts_ms)) / 1000.0
+    return datetime.datetime.fromtimestamp(sec, tz=tz).strftime("%Y-%m-%d %H:%M")
+
+
+def format_local_time_anchor(
+    ts_ms: int | None = None,
+    *,
+    cfg: Mapping[str, Any] | None = None,
+    env: Mapping[str, str] | None = None,
+) -> str:
+    tz = resolve_personal_timezone(cfg, env=env)
+    sec = (_now_ms() if ts_ms is None else int(ts_ms)) / 1000.0
+    dt = datetime.datetime.fromtimestamp(sec, tz=tz)
+    return f"[当前本地时间: {dt.strftime('%Y-%m-%d %H:%M')} ({dt.strftime('%A')}, {_format_utc_offset(dt.utcoffset())})]"
+
+
+def _parse_remind_at_local(raw: Any, tz: datetime.timezone) -> tuple[int | None, str]:
+    clean = str(raw or "").strip()
+    if not clean:
+        return None, ""
+    norm = clean.replace("Z", "+00:00")
+    dt: datetime.datetime | None = None
+    try:
+        dt = datetime.datetime.fromisoformat(norm)
+    except ValueError:
+        try:
+            dt = datetime.datetime.strptime(clean, "%Y-%m-%d %H:%M")
+        except ValueError:
+            return None, ""
+    aware = dt.replace(tzinfo=tz) if dt.tzinfo is None else dt.astimezone(tz)
+    return int(aware.timestamp() * 1000), aware.strftime("%Y-%m-%d %H:%M")
 
 
 class _SafeEvalBlockedError(ValueError):
@@ -635,6 +735,52 @@ def is_preference_intent(text: str) -> bool:
     return any(kw in clean for kw in _PREF_INTENT_KEYWORDS)
 
 
+_MEMORY_CURATED_MARKER = "## 动态习得记忆 (AGENT_CURATED)"
+_MEMORY_ENTRY_PREFIX_RE = re.compile(r"^-\s*\[M[^\]]*\]\s*")
+MAX_MEMORY_ENTRY_CHARS = 240
+MAX_CURATED_MEMORY_ENTRIES = 200
+
+
+def _atomic_write_text_0600(target: Path, text: str, *, prefix: str = ".xw_mem_tmp_") -> Path:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    raw = text.encode("utf-8")
+    fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=prefix)
+    try:
+        getattr(os, "fchmod", lambda *_a: None)(fd, 0o600)
+        os.write(fd, raw)
+        os.fsync(fd)
+        os.close(fd)
+        os.replace(tmp_name, target)
+    except BaseException:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
+    return target
+
+
+def _split_memory_md_sections(existing_text: str) -> tuple[str, list[str]]:
+    if _MEMORY_CURATED_MARKER in existing_text:
+        head, tail = existing_text.split(_MEMORY_CURATED_MARKER, 1)
+        bullets = [ln.strip() for ln in tail.splitlines() if ln.lstrip().startswith("- [M")]
+        return head, bullets
+    if existing_text.strip():
+        return existing_text.rstrip() + "\n\n", []
+    default_head = "# 个人记忆账本 (MEMORY.md｜owner)\n\n## 核心锁定偏好 (USER_EDIT)\n# 暂无手动锁定偏好\n\n"
+    return default_head, []
+
+
+def _normalize_memory_entry_body(content: str, category: str) -> str:
+    clean = str(content or "").replace("\r", " ").replace("\n", " ").strip()[:MAX_MEMORY_ENTRY_CHARS]
+    cat = str(category or "").replace("\r", " ").replace("\n", " ").strip()[:32]
+    if not clean or not cat or clean.startswith(f"{cat}："):
+        return clean
+    return f"{cat}：{clean}"[:MAX_MEMORY_ENTRY_CHARS]
+
+
+def _extract_curated_entry_body(line: str) -> str:
+    return _MEMORY_ENTRY_PREFIX_RE.sub("", str(line or "").strip()).strip().lower()
+
+
 def _exec_memory_search(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[str, Any]:
     query = str(args.get("query") or "").strip()
     data_root = Path(str(ctx.get("data_root") or "."))
@@ -645,6 +791,27 @@ def _exec_memory_search(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict
             if ln.lstrip().startswith("- [M") and (not query or query.lower() in ln.lower()):
                 hits.append(ln.strip()[:200])
     return {"ok": True, "tool": "personal_memory_search", "hits": hits[:8]}
+
+
+def _exec_memory_write(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[str, Any]:
+    body = _normalize_memory_entry_body(str(args.get("content") or ""), str(args.get("category") or ""))
+    if not body:
+        return {"ok": False, "tool": "personal_memory_write", "error": "EMPTY_CONTENT"}
+    data_root = Path(str(ctx.get("data_root") or "."))
+    mem_path = data_root / "PersonVault" / "owner" / "MEMORY.md"
+    existing = mem_path.read_text(encoding="utf-8", errors="replace") if mem_path.is_file() else ""
+    head, bullets = _split_memory_md_sections(existing)
+    norm_key = body.lower()
+    dup = next((ln for ln in bullets if _extract_curated_entry_body(ln) == norm_key), "")
+    if dup:
+        return {"ok": True, "tool": "personal_memory_write", "written": False, "deduplicated": True, "entry": dup, "count": len(bullets), "memory_md_path": str(mem_path)}
+    cfg = ctx.get("config") if isinstance(ctx.get("config"), Mapping) else None
+    today = format_local_wall_clock(_now_ms(), cfg=cfg)[:10]
+    new_line = f"- [M{len(bullets) + 1:03d}|AGENT_CURATED|{today}] {body}"
+    kept = [*bullets, new_line][-MAX_CURATED_MEMORY_ENTRIES:]
+    rendered = f"{head}{_MEMORY_CURATED_MARKER}\n" + "\n".join(kept) + "\n"
+    _atomic_write_text_0600(mem_path, rendered)
+    return {"ok": True, "tool": "personal_memory_write", "written": True, "deduplicated": False, "entry": new_line, "count": len(kept), "memory_md_path": str(mem_path)}
 
 
 def _exec_python_eval(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[str, Any]:
@@ -719,15 +886,22 @@ def _run_default_public_web_probe(query: str) -> tuple[str, list[dict[str, str]]
         return "OFFLINE_DEGRADED", []
 
 
-def _exec_public_web_search(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[str, Any]:
-    import xcsoa_ext_public_web_kb.host_bridge as web_kb
+def _load_public_web_kb_bridge() -> Any | None:
+    try:
+        import xcsoa_ext_public_web_kb.host_bridge as web_kb
+        return web_kb
+    except ImportError:
+        return None
 
+
+def _exec_public_web_search(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[str, Any]:
+    web_kb = _load_public_web_kb_bridge()
     query = str(args.get("query") or "").strip()[:200]
     base = {
         "ok": True,
         "tool": "personal_public_web_search",
         "query": query[:120],
-        "bridge_loaded": hasattr(web_kb, "__name__"),
+        "bridge_loaded": bool(web_kb is not None and hasattr(web_kb, "__name__")),
         "taint_fence": "ISOLATED_PUBLIC_WEB",
     }
     if not query:
@@ -739,6 +913,8 @@ def _exec_public_web_search(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> 
             return {**base, "search_status": "LIVE_OK", "hits": hits}
         except (OSError, ValueError, RuntimeError, TimeoutError):
             return {**base, "search_status": "OFFLINE_DEGRADED", "hits": []}
+    if web_kb is None:
+        return {**base, "search_status": "OFFLINE_DEGRADED", "hits": []}
     status, hits = _run_default_public_web_probe(query)
     return {**base, "search_status": status, "hits": hits}
 
@@ -824,24 +1000,103 @@ def _notify_steward_task_completed_best_effort(
     return {"trigger_path": ev.trigger_path, "trigger_summary": ev.trigger_summary}
 
 
+def _build_new_personal_todo(
+    title: str,
+    target_id: str,
+    next_seq: int,
+    now_ts: int,
+    tz: datetime.timezone,
+    raw_remind_at: Any,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    new_id = target_id or f"todo_{now_ts}_{next_seq}"
+    created_local = datetime.datetime.fromtimestamp(now_ts / 1000.0, tz=tz).strftime("%Y-%m-%d %H:%M")
+    item: dict[str, Any] = {
+        "id": new_id,
+        "title": title,
+        "created_at_ms": now_ts,
+        "created_at_local": created_local,
+        "status": "OPEN",
+    }
+    due_at_ms, remind_at_local = _parse_remind_at_local(raw_remind_at, tz)
+    if due_at_ms is None:
+        return item, None
+    item["due_at_ms"] = due_at_ms
+    item["remind_at_local"] = remind_at_local
+    item["reminded_at_ms"] = None
+    trigger = {
+        "kind": "SCHEDULED_WALL_CLOCK_REMINDER",
+        "due_at_ms": due_at_ms,
+        "remind_at_local": remind_at_local,
+        "status": "ARMED",
+    }
+    return item, trigger
+
+
+def _annotate_todo_local_times(items: list[dict[str, Any]], tz: datetime.timezone) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for it in items:
+        row = dict(it)
+        ts_val = row.get("created_at_ms")
+        if "created_at_local" not in row and isinstance(ts_val, (int, float)) and ts_val > 0:
+            row["created_at_local"] = datetime.datetime.fromtimestamp(float(ts_val) / 1000.0, tz=tz).strftime("%Y-%m-%d %H:%M")
+        out.append(row)
+    return out
+
+
+def claim_due_personal_reminders(
+    data_root: Path | str,
+    *,
+    now_ms: int | None = None,
+) -> list[dict[str, Any]]:
+    """Atomically mark due OPEN reminders as reminded (t(State) < t(Send)) and return claimed rows."""
+    cur_ms = _now_ms() if now_ms is None else int(now_ms)
+    items = _load_merged_personal_todos(data_root)
+    claimed: list[dict[str, Any]] = []
+    for it in items:
+        due = it.get("due_at_ms")
+        is_due = (
+            str(it.get("status") or "").upper() == "OPEN"
+            and isinstance(due, (int, float))
+            and int(due) <= cur_ms
+            and it.get("reminded_at_ms") is None
+        )
+        if is_due:
+            it["reminded_at_ms"] = cur_ms
+            claimed.append(dict(it))
+    if claimed:
+        _write_personal_todos_atomic_0600(data_root, items)
+    return claimed
+
+
 def _exec_todo_and_triggers(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[str, Any]:
     action = str(args.get("action") or "list").strip().lower()
     title = str(args.get("title") or "").strip()[:120]
     target_id = str(args.get("id") or "").strip()[:64]
     data_root = Path(str(ctx.get("data_root") or "."))
+    cfg = ctx.get("config") if isinstance(ctx.get("config"), Mapping) else None
+    tz = resolve_personal_timezone(cfg)
+    now_ts = _now_ms()
     items = _load_merged_personal_todos(data_root)
+    steward_ev: dict[str, Any] | None = None
     if action == "add" and title:
-        ts = _now_ms()
-        new_id = target_id or f"todo_{ts}_{len(items) + 1}"
-        items.append({"id": new_id, "title": title, "created_at_ms": ts, "status": "OPEN"})
+        new_item, steward_ev = _build_new_personal_todo(title, target_id, len(items) + 1, now_ts, tz, args.get("remind_at"))
+        items.append(new_item)
         _write_personal_todos_atomic_0600(data_root, items)
     status_map = {"complete": "COMPLETED", "done": "COMPLETED", "cancel": "CANCELLED"}
-    steward_ev: dict[str, Any] | None = None
     if action in status_map and _mutate_personal_todo_status(items, target_id, title, status_map[action]):
         _write_personal_todos_atomic_0600(data_root, items)
         if status_map[action] == "COMPLETED":
             steward_ev = _notify_steward_task_completed_best_effort(data_root, ctx, title, target_id)
-    return {"ok": True, "tool": "personal_todo_and_triggers", "action": action, "count": len(items), "items": items[-10:], "steward_trigger": steward_ev}
+    now_local = datetime.datetime.fromtimestamp(now_ts / 1000.0, tz=tz).strftime("%Y-%m-%d %H:%M")
+    return {
+        "ok": True,
+        "tool": "personal_todo_and_triggers",
+        "action": action,
+        "now_local": now_local,
+        "count": len(items),
+        "items": _annotate_todo_local_times(items[-10:], tz),
+        "steward_trigger": steward_ev,
+    }
 
 
 def _exec_skill_and_mcp_list(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[str, Any]:
@@ -853,6 +1108,7 @@ def _exec_skill_and_mcp_list(args: Mapping[str, Any], ctx: Mapping[str, Any]) ->
 
 _TOOL_EXECUTOR_TABLE: dict[str, Callable[[Mapping[str, Any], Mapping[str, Any]], dict[str, Any]]] = {
     "personal_memory_search": _exec_memory_search,
+    "personal_memory_write": _exec_memory_write,
     "personal_python_eval": _exec_python_eval,
     "personal_public_web_search": _exec_public_web_search,
     "personal_todo_and_triggers": _exec_todo_and_triggers,
@@ -861,6 +1117,7 @@ _TOOL_EXECUTOR_TABLE: dict[str, Callable[[Mapping[str, Any], Mapping[str, Any]],
 
 _TOOL_DISPLAY_NAMES: dict[str, str] = {
     "personal_memory_search": "检索本地个人记忆与历史账本",
+    "personal_memory_write": "写入本地 L2 长期个人记忆",
     "personal_python_eval": "运行受控 Python AST 校验与计算",
     "personal_public_web_search": "防注入公开网页资料查证",
     "personal_todo_and_triggers": "同步个人待办工单与提醒",
@@ -1220,13 +1477,17 @@ __all__ = [
     "build_personal_solo_preference_card",
     "build_personal_status_trace_card",
     "cancel_local_personal_reminder",
+    "claim_due_personal_reminders",
     "compute_static_prefix_sha256",
     "consume_batch_cancel_card_action",
     "consume_solo_preference_card_submit",
     "execute_personal_tool_call",
+    "format_local_time_anchor",
+    "format_local_wall_clock",
     "is_preference_intent",
     "load_open_personal_reminders",
     "register_personal_solo_card_kinds",
+    "resolve_personal_timezone",
     "should_deliver_interactive_card",
     "sign_personal_card_action",
 ]

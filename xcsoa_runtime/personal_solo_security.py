@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import ssl
 import sys
+import tempfile
 import threading
 import time
 from typing import Any, Callable, Mapping, MutableMapping
@@ -28,6 +29,7 @@ from xcsoa_runtime.personal_solo_router_and_cards import (
     PERSONAL_PREFS_CARD_KIND,
     _verify_personal_card_action_security,
     build_personal_solo_preference_card,
+    claim_due_personal_reminders,
     is_preference_intent,
     load_open_personal_reminders,
 )
@@ -39,10 +41,25 @@ FEISHU_DIRECT_NO_PROXY_ENTRIES: tuple[str, ...] = (
     "open.feishu.cn",
     "msg-frontier.feishu.cn",
     ".feishu.cn",
+    "open.larksuite.com",
+    "msg-frontier.larksuite.com",
     ".larksuite.com",
     "127.0.0.1",
     "localhost",
 )
+FEISHU_OPEN_BASE_BY_DOMAIN: Mapping[str, str] = {
+    "feishu": "https://open.feishu.cn",
+    "lark": "https://open.larksuite.com",
+}
+_FEISHU_DOMAIN_ALIASES: Mapping[str, str] = {
+    "feishu": "feishu",
+    "feishu.cn": "feishu",
+    "open.feishu.cn": "feishu",
+    "lark": "lark",
+    "larksuite": "lark",
+    "larksuite.com": "lark",
+    "open.larksuite.com": "lark",
+}
 PROXY_ENV_KEYS: tuple[str, ...] = (
     "HTTP_PROXY",
     "HTTPS_PROXY",
@@ -86,6 +103,34 @@ _HTTP_IO_ERRORS = (OSError, urllib.error.URLError, http.client.HTTPException, Ti
 
 def _now_ms() -> int:
     return int(time.time() * 1000)
+
+
+def _normalize_feishu_domain_token(raw: Any) -> str:
+    clean = str(raw or "").strip().lower()
+    stripped = re.sub(r"^https?://", "", clean).split("/", 1)[0].strip()
+    return _FEISHU_DOMAIN_ALIASES.get(stripped, "feishu")
+
+
+def resolve_feishu_domain_key(
+    cfg: Mapping[str, Any] | None = None,
+    *,
+    domain: str = "",
+    env: Mapping[str, str] | None = None,
+) -> str:
+    """Resolve normalized Feishu/Lark domain key (`feishu` or `lark`) via pure lookup table."""
+    eff_env = os.environ if env is None else env
+    raw = str(domain or eff_env.get("XUANWU_FEISHU_DOMAIN") or (cfg or {}).get("feishu_domain") or "feishu")
+    return _normalize_feishu_domain_token(raw)
+
+
+def resolve_feishu_open_base(
+    cfg: Mapping[str, Any] | None = None,
+    *,
+    domain: str = "",
+    env: Mapping[str, str] | None = None,
+) -> str:
+    """Resolve open API base URL (`https://open.feishu.cn` or `https://open.larksuite.com`)."""
+    return FEISHU_OPEN_BASE_BY_DOMAIN[resolve_feishu_domain_key(cfg, domain=domain, env=env)]
 
 
 def apply_direct_feishu_no_proxy(
@@ -204,6 +249,7 @@ def probe_feishu_ws_endpoint(
     *,
     post_fn: Callable[..., tuple[int, dict[str, Any]]] | None = None,
     timeout_s: float = 10.0,
+    domain: str = "",
 ) -> dict[str, Any]:
     """Request real `POST /callback/ws/endpoint` bypassing proxies with system root CA."""
     aid = str(app_id or "").strip()
@@ -215,9 +261,10 @@ def probe_feishu_ws_endpoint(
             "message": "请先填写飞书 App ID 与 App Secret 后再启动本地长连接握手",
         }
     sender = post_fn or _http_post_json
+    ws_url = f"{resolve_feishu_open_base(domain=domain)}/callback/ws/endpoint"
     try:
         status, body = sender(
-            FEISHU_WS_ENDPOINT_URL,
+            ws_url,
             {"AppID": aid, "AppSecret": sec},
             headers={"locale": "zh"},
             timeout_s=timeout_s,
@@ -350,6 +397,7 @@ def probe_feishu_tenant_token(
     cache: FeishuTenantTokenCache | None = None,
     use_cache: bool = True,
     timeout_s: float = 10.0,
+    domain: str = "",
 ) -> dict[str, Any]:
     """Request or reuse cached Feishu tenant_access_token with sanitized error classification."""
     aid = str(app_id or "").strip()
@@ -363,8 +411,9 @@ def probe_feishu_tenant_token(
         }
     _LAST_HTTP_META.log_id = "NONE"
     sender = post_fn or _http_post_json
+    token_url = f"{resolve_feishu_open_base(domain=domain)}/open-apis/auth/v3/tenant_access_token/internal"
     try:
-        status, body = sender(FEISHU_TOKEN_URL, {"app_id": aid, "app_secret": sec}, timeout_s=timeout_s)
+        status, body = sender(token_url, {"app_id": aid, "app_secret": sec}, timeout_s=timeout_s)
     except _HTTP_IO_ERRORS as exc:
         is_to = _is_timeout_exception(exc)
         return {
@@ -393,8 +442,8 @@ def _record_outbound_failure(
     }
 
 
-def _fetch_tenant_token(app_id: str, app_secret: str) -> str:
-    res = probe_feishu_tenant_token(app_id, app_secret)
+def _fetch_tenant_token(app_id: str, app_secret: str, *, domain: str = "") -> str:
+    res = probe_feishu_tenant_token(app_id, app_secret, domain=domain)
     if res.get("ok"):
         return str(res.get("token") or "")
     safe_code = str(res.get("code") or "UNKNOWN")
@@ -424,14 +473,15 @@ def _handle_outbound_http_result(app_id: str, stage: str, status: int, body: Any
     return False, doc
 
 
-def _reply_feishu_text(app_id: str, app_secret: str, message_id: str, reply_text: str) -> bool:
+def _reply_feishu_text(app_id: str, app_secret: str, message_id: str, reply_text: str, *, domain: str = "") -> bool:
     _LAST_OUTBOUND_FAILURE.info = None
-    token = _fetch_tenant_token(app_id, app_secret)
+    token = _fetch_tenant_token(app_id, app_secret, domain=domain)
     if not token or not message_id:
         return False
+    reply_url = f"{resolve_feishu_open_base(domain=domain)}/open-apis/im/v1/messages/{message_id}/reply"
     try:
         status, body = _http_post_json(
-            FEISHU_REPLY_URL_TMPL.format(message_id=message_id),
+            reply_url,
             {"content": json.dumps({"text": reply_text}, ensure_ascii=False), "msg_type": "text"},
             headers={"Authorization": f"Bearer {token}"},
             timeout_s=12.0,
@@ -443,14 +493,15 @@ def _reply_feishu_text(app_id: str, app_secret: str, message_id: str, reply_text
     return ok
 
 
-def _reply_feishu_card(app_id: str, app_secret: str, message_id: str, card_obj: Mapping[str, Any]) -> str:
+def _reply_feishu_card(app_id: str, app_secret: str, message_id: str, card_obj: Mapping[str, Any], *, domain: str = "") -> str:
     _LAST_OUTBOUND_FAILURE.info = None
-    token = _fetch_tenant_token(app_id, app_secret)
+    token = _fetch_tenant_token(app_id, app_secret, domain=domain)
     if not token or not message_id:
         return ""
+    reply_url = f"{resolve_feishu_open_base(domain=domain)}/open-apis/im/v1/messages/{message_id}/reply"
     try:
         status, body = _http_post_json(
-            FEISHU_REPLY_URL_TMPL.format(message_id=message_id),
+            reply_url,
             {"content": json.dumps(dict(card_obj), ensure_ascii=False), "msg_type": "interactive"},
             headers={"Authorization": f"Bearer {token}"},
             timeout_s=12.0,
@@ -465,15 +516,16 @@ def _reply_feishu_card(app_id: str, app_secret: str, message_id: str, card_obj: 
     return str(data.get("message_id") or message_id)
 
 
-def _patch_feishu_card(app_id: str, app_secret: str, card_message_id: str, card_obj: Mapping[str, Any]) -> bool:
+def _patch_feishu_card(app_id: str, app_secret: str, card_message_id: str, card_obj: Mapping[str, Any], *, domain: str = "") -> bool:
     _LAST_OUTBOUND_FAILURE.info = None
-    token = _fetch_tenant_token(app_id, app_secret)
+    token = _fetch_tenant_token(app_id, app_secret, domain=domain)
     if not token or not card_message_id:
         return False
+    patch_url = f"{resolve_feishu_open_base(domain=domain)}/open-apis/im/v1/messages/{card_message_id}"
     try:
         status, body = _http_json_request(
             "PATCH",
-            FEISHU_PATCH_URL_TMPL.format(message_id=card_message_id),
+            patch_url,
             {"content": json.dumps(dict(card_obj), ensure_ascii=False)},
             headers={"Authorization": f"Bearer {token}"},
             timeout_s=12.0,
@@ -498,16 +550,18 @@ def _send_feishu_proactive_p2p(
     content_or_card: str | Mapping[str, Any],
     *,
     receive_id_type: str = "chat_id",
+    domain: str = "",
 ) -> str:
     """Send proactive P2P text or Schema 2.0 interactive card to active Personal Solo owner."""
     _LAST_OUTBOUND_FAILURE.info = None
-    token = _fetch_tenant_token(app_id, app_secret)
+    token = _fetch_tenant_token(app_id, app_secret, domain=domain)
     if not token or not receive_id:
         return ""
     msg_type, encoded = _encode_proactive_p2p_body(content_or_card)
+    create_url = f"{resolve_feishu_open_base(domain=domain)}/open-apis/im/v1/messages?receive_id_type={receive_id_type}"
     try:
         status, body = _http_post_json(
-            FEISHU_CREATE_MSG_URL_TMPL.format(receive_id_type=receive_id_type),
+            create_url,
             {"receive_id": str(receive_id), "msg_type": msg_type, "content": encoded},
             headers={"Authorization": f"Bearer {token}"},
             timeout_s=12.0,
@@ -653,7 +707,8 @@ def _sanitize_token_probe_public(tok_probe: Mapping[str, Any]) -> dict[str, Any]
 
 def _probe_outbound_token_if_ws_ok(ctx: Mapping[str, Any], ws_probe: Mapping[str, Any]) -> dict[str, Any]:
     if ws_probe.get("ok"):
-        return probe_feishu_tenant_token(ctx["feishu_app_id"], ctx["feishu_app_secret"], use_cache=False)
+        dom = str(ctx.get("feishu_domain") or "")
+        return probe_feishu_tenant_token(ctx["feishu_app_id"], ctx["feishu_app_secret"], use_cache=False, domain=dom)
     return {
         "ok": False, "code": "WS_SKIPPED", "http_status": 0, "log_id": "NONE",
         "deterministic_deny": False, "human_hint": "",
@@ -822,6 +877,105 @@ def _try_dispatch_solo_card_shortcut(
     return None
 
 
+def save_owner_p2p_route_0600(
+    data_root: Path | str,
+    *,
+    chat_id: str,
+    owner_open_id: str,
+    now_ms: int | None = None,
+) -> Path | None:
+    """Atomically persist latest authorized owner P2P route under 0o600 permissions."""
+    cid = str(chat_id or "").strip()
+    oid = str(owner_open_id or "").strip()
+    if not (cid or oid):
+        return None
+    target = Path(str(data_root)).expanduser() / "R3" / "Workspace" / "owner_p2p_route.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    ts = _now_ms() if now_ms is None else int(now_ms)
+    raw = (json.dumps({"chat_id": cid, "owner_open_id": oid, "updated_at_ms": ts}, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=".xw_route_tmp_")
+    try:
+        getattr(os, "fchmod", lambda *_a: None)(fd, 0o600)
+        os.write(fd, raw)
+        os.fsync(fd)
+        os.close(fd)
+        os.replace(tmp_name, target)
+    except BaseException:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
+    return target
+
+
+def load_owner_p2p_route(data_root: Path | str) -> dict[str, Any]:
+    target = Path(str(data_root)).expanduser() / "R3" / "Workspace" / "owner_p2p_route.json"
+    if not target.is_file():
+        return {}
+    return _parse_json_dict_safe(target.read_text(encoding="utf-8", errors="replace"))
+
+
+def _resolve_due_reminder_recipient(runtime_ctx: Mapping[str, Any], route: Mapping[str, Any]) -> tuple[str, str]:
+    chat_id = str(route.get("chat_id") or runtime_ctx.get("owner_chat_id") or "").strip()
+    if chat_id:
+        return chat_id, "chat_id"
+    open_id = str(route.get("owner_open_id") or runtime_ctx.get("owner_open_id") or "").strip()
+    return open_id, "open_id"
+
+
+def _dispatch_one_due_reminder(
+    runtime_ctx: Mapping[str, Any],
+    item: Mapping[str, Any],
+    receive_id: str,
+    receive_id_type: str,
+    send_fn: Callable[[str, str, str], bool | str] | None,
+) -> bool:
+    title = str(item.get("title") or "定时待办").strip()
+    when_txt = str(item.get("remind_at_local") or "").strip()
+    msg = f"定时提醒：{title}" + (f"（设定时间 {when_txt}）" if when_txt else "")
+    if callable(send_fn):
+        try:
+            return bool(send_fn(receive_id, receive_id_type, msg))
+        except _HTTP_IO_ERRORS as exc:
+            print(f"PERSONAL_REMINDER_SEND_FAILED id={item.get('id')} err={str(exc)[:120]}", file=sys.stderr)
+            return False
+    app_id = str(runtime_ctx.get("feishu_app_id") or "").strip()
+    app_sec = str(runtime_ctx.get("feishu_app_secret") or "").strip()
+    if not (app_id and app_sec and receive_id):
+        return False
+    dom = str(runtime_ctx.get("feishu_domain") or "")
+    return bool(_send_feishu_proactive_p2p(app_id, app_sec, receive_id, msg, receive_id_type=receive_id_type, domain=dom))
+
+
+def scan_and_dispatch_due_personal_reminders(
+    runtime_ctx: Mapping[str, Any],
+    *,
+    now_ms: int | None = None,
+    send_fn: Callable[[str, str, str], bool | str] | None = None,
+) -> list[dict[str, Any]]:
+    """Scan OPEN due reminders (t(State) < t(Send)) and dispatch proactive P2P reminders."""
+    data_root = runtime_ctx.get("data_root")
+    if not data_root:
+        return []
+    claimed = claim_due_personal_reminders(data_root, now_ms=now_ms)
+    if not claimed:
+        return []
+    route = load_owner_p2p_route(data_root)
+    receive_id, receive_id_type = _resolve_due_reminder_recipient(runtime_ctx, route)
+    receipts: list[dict[str, Any]] = []
+    for item in claimed:
+        sent = _dispatch_one_due_reminder(runtime_ctx, item, receive_id, receive_id_type, send_fn)
+        receipts.append({
+            "id": str(item.get("id") or ""),
+            "title": str(item.get("title") or ""),
+            "due_at_ms": item.get("due_at_ms"),
+            "reminded_at_ms": item.get("reminded_at_ms"),
+            "receive_id": receive_id,
+            "receive_id_type": receive_id_type,
+            "sent": sent,
+        })
+    return receipts
+
+
 __all__ = [
     "DELIVERY_STATUS_DELIVERED",
     "DELIVERY_STATUS_DENIED_POLICY",
@@ -832,6 +986,7 @@ __all__ = [
     "FEISHU_DELIVERY_DENY_CODES",
     "FEISHU_DETERMINISTIC_TOKEN_DENY_CODES",
     "FEISHU_DIRECT_NO_PROXY_ENTRIES",
+    "FEISHU_OPEN_BASE_BY_DOMAIN",
     "FEISHU_PATCH_URL_TMPL",
     "FEISHU_REPLY_URL_TMPL",
     "FEISHU_TENANT_TOKEN_CACHE",
@@ -884,6 +1039,11 @@ __all__ = [
     "handle_personal_card_action",
     "inject_system_truststore",
     "is_daemon_status_healthy",
+    "load_owner_p2p_route",
     "probe_feishu_tenant_token",
     "probe_feishu_ws_endpoint",
+    "resolve_feishu_domain_key",
+    "resolve_feishu_open_base",
+    "save_owner_p2p_route_0600",
+    "scan_and_dispatch_due_personal_reminders",
 ]

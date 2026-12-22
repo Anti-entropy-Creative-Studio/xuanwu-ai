@@ -35,6 +35,27 @@ from xcsoa_runtime.platform.single_instance_lock import (
 KEYCHAIN_SERVICE = "ai.xuanwu.personal.credentials"
 SECRET_ACCOUNT_MODEL_API_KEY = "model_api_key"
 SECRET_ACCOUNT_FEISHU_APP_SECRET = "feishu_app_secret"
+ENV_SECRET_FALLBACK_KEYS: dict[str, str] = {
+    SECRET_ACCOUNT_MODEL_API_KEY: "XUANWU_MODEL_API_KEY",
+    SECRET_ACCOUNT_FEISHU_APP_SECRET: "XUANWU_FEISHU_APP_SECRET",
+}
+
+
+def resolve_secret_with_env_fallback(
+    store: CredentialStore | None,
+    account: str,
+    *,
+    env: dict[str, str] | Any | None = None,
+) -> str:
+    """Read secret from OS credential store first, falling back read-only to env vars on headless Linux."""
+    secret = str(store.get_secret(account) or "").strip() if store is not None else ""
+    if secret:
+        return secret
+    env_key = ENV_SECRET_FALLBACK_KEYS.get(str(account or "").strip(), "")
+    if not env_key:
+        return ""
+    eff_env = os.environ if env is None else env
+    return str(eff_env.get(env_key) or "").strip()
 WIN32_CRED_TYPE_GENERIC = 1
 WIN32_CRED_PERSIST_LOCAL_MACHINE = 2
 FEISHU_MINIMAL_SCOPES: tuple[str, ...] = (
@@ -323,9 +344,9 @@ class OnboardingStateManager:
             env={"XUANWU_EMBEDDING_PORT": str(cfg.get("embedding_port", 11234))},
         )
         step2 = (embedding_probe or (lambda c: check_embedding_health(config=c, expected_dim=EXPECTED_EMBEDDING_DIM)))(emb_cfg)
-        api_key = self.credentials.get_secret("model_api_key")
+        api_key = resolve_secret_with_env_fallback(self.credentials, "model_api_key")
         step3 = (model_probe or _default_model_probe)(cfg.get("model_base_url", ""), api_key)
-        app_secret = self.credentials.get_secret("feishu_app_secret")
+        app_secret = resolve_secret_with_env_fallback(self.credentials, "feishu_app_secret")
         step4 = self._check_feishu(cfg.get("feishu_app_id", ""), app_secret, feishu_probe)
         all_ok = bool(step1.get("ok") and step2.get("ok") and step3.get("ok") and step4.get("ok"))
         result = {

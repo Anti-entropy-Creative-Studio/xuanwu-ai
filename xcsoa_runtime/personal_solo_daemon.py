@@ -39,80 +39,35 @@ import urllib.request
 
 from xcsoa_runtime.channels.feishu.card_scope_projector import should_allow_feishu_status_card_patch
 from xcsoa_runtime.personal_solo_security import (
-    DELIVERY_STATUS_DELIVERED,
-    DELIVERY_STATUS_DENIED_POLICY,
-    DELIVERY_STATUS_FAILED_HTTP,
-    DELIVERY_STATUS_PENDING,
-    DELIVERY_STATUS_UNKNOWN_TIMEOUT,
-    FEISHU_CREATE_MSG_URL_TMPL,
-    FEISHU_DELIVERY_DENY_CODES,
-    FEISHU_DETERMINISTIC_TOKEN_DENY_CODES,
-    FEISHU_DIRECT_NO_PROXY_ENTRIES,
-    FEISHU_PATCH_URL_TMPL,
-    FEISHU_REPLY_URL_TMPL,
-    FEISHU_TENANT_TOKEN_CACHE,
-    FEISHU_TOKEN_DEFAULT_EXPIRE_S,
-    FEISHU_TOKEN_ERROR_HINTS,
-    FEISHU_TOKEN_EVICT_CODES,
-    FEISHU_TOKEN_EXPIRE_SKEW_S,
-    FEISHU_TOKEN_MIN_TTL_S,
-    FEISHU_TOKEN_URL,
-    FEISHU_WS_ENDPOINT_URL,
-    FeishuTenantTokenCache,
-    PROXY_ENV_KEYS,
-    _HTTP_IO_ERRORS,
-    _LAST_HTTP_META,
-    _LAST_OUTBOUND_FAILURE,
-    _PERSONAL_CARD_PATCH_THROTTLE,
-    _build_token_error_hint,
-    _classify_feishu_endpoint_body,
-    _classify_token_probe_result,
-    _consume_last_outbound_failure,
-    _direct_opener,
-    _dispatch_registered_personal_card,
-    _extract_card_action_triad,
-    _extract_resp_log_id,
-    _fetch_tenant_token,
-    _finalize_delivery_outcome,
-    _handle_outbound_http_result,
-    _handle_solo_schedule_clear_intent,
-    _http_json_request,
-    _http_post_json,
-    _is_timeout_exception,
-    _merge_preserved_outbound_fields,
-    _parse_json_dict_safe,
-    _patch_feishu_card,
-    _probe_outbound_token_if_ws_ok,
-    _read_status_file_safe,
-    _record_outbound_failure,
-    _reply_feishu_card,
-    _reply_feishu_text,
-    _safe_expire_seconds,
-    _sanitize_feishu_code,
-    _sanitize_log_id,
-    _sanitize_token_probe_public,
-    _send_feishu_proactive_p2p,
-    _should_patch_personal_card,
-    _sync_outbound_error_to_status_file,
-    _try_dispatch_solo_card_shortcut,
-    _write_status_file,
-    apply_direct_feishu_no_proxy,
-    handle_personal_card_action,
-    inject_system_truststore,
-    is_daemon_status_healthy,
-    probe_feishu_tenant_token,
-    probe_feishu_ws_endpoint,
+    DELIVERY_STATUS_DELIVERED, DELIVERY_STATUS_DENIED_POLICY, DELIVERY_STATUS_FAILED_HTTP,
+    DELIVERY_STATUS_PENDING, DELIVERY_STATUS_UNKNOWN_TIMEOUT, FEISHU_CREATE_MSG_URL_TMPL,
+    FEISHU_DELIVERY_DENY_CODES, FEISHU_DETERMINISTIC_TOKEN_DENY_CODES, FEISHU_DIRECT_NO_PROXY_ENTRIES,
+    FEISHU_OPEN_BASE_BY_DOMAIN, FEISHU_PATCH_URL_TMPL, FEISHU_REPLY_URL_TMPL,
+    FEISHU_TENANT_TOKEN_CACHE, FEISHU_TOKEN_DEFAULT_EXPIRE_S, FEISHU_TOKEN_ERROR_HINTS,
+    FEISHU_TOKEN_EVICT_CODES, FEISHU_TOKEN_EXPIRE_SKEW_S, FEISHU_TOKEN_MIN_TTL_S,
+    FEISHU_TOKEN_URL, FEISHU_WS_ENDPOINT_URL, FeishuTenantTokenCache, PROXY_ENV_KEYS,
+    _HTTP_IO_ERRORS, _LAST_HTTP_META, _LAST_OUTBOUND_FAILURE, _PERSONAL_CARD_PATCH_THROTTLE,
+    _build_token_error_hint, _classify_feishu_endpoint_body, _classify_token_probe_result,
+    _consume_last_outbound_failure, _direct_opener, _dispatch_registered_personal_card,
+    _extract_card_action_triad, _extract_resp_log_id, _fetch_tenant_token, _finalize_delivery_outcome,
+    _handle_outbound_http_result, _handle_solo_schedule_clear_intent, _http_json_request,
+    _http_post_json, _is_timeout_exception, _merge_preserved_outbound_fields, _parse_json_dict_safe,
+    _patch_feishu_card, _probe_outbound_token_if_ws_ok, _read_status_file_safe,
+    _record_outbound_failure, _reply_feishu_card, _reply_feishu_text, _safe_expire_seconds,
+    _sanitize_feishu_code, _sanitize_log_id, _sanitize_token_probe_public,
+    _send_feishu_proactive_p2p, _should_patch_personal_card, _sync_outbound_error_to_status_file,
+    _try_dispatch_solo_card_shortcut, _write_status_file, apply_direct_feishu_no_proxy,
+    handle_personal_card_action, inject_system_truststore, is_daemon_status_healthy,
+    load_owner_p2p_route, probe_feishu_tenant_token, probe_feishu_ws_endpoint,
+    resolve_feishu_domain_key, resolve_feishu_open_base, save_owner_p2p_route_0600,
+    scan_and_dispatch_due_personal_reminders,
 )
 from xcsoa_runtime.personal_solo_attachments import (
-    MAX_EXTRACTED_ATTACHMENT_CHARS,
-    _download_feishu_resource_bytes,
-    _extract_file_attachment_text,
-    _extract_image_attachment_summary,
-    _extract_personal_attachment_summary,
-    _extract_post_rich_text,
-    _fetch_feishu_message_resource_if_configured,
-    _parse_inbound_content,
-    _resolve_sandboxed_attachment_bytes,
+    MAX_EXTRACTED_ATTACHMENT_CHARS, _download_feishu_resource_bytes, _extract_file_attachment_text,
+    _extract_image_attachment_summary, _extract_personal_attachment_summary, _extract_post_rich_text,
+    _fetch_feishu_message_resource_if_configured, _parse_inbound_content,
+    _resolve_sandboxed_attachment_bytes, extract_sanitized_image_from_inbound,
+    format_user_turn_content_for_slot,
 )
 
 PERSONAL_SYSTEM_PREFIX = (
@@ -121,6 +76,7 @@ PERSONAL_SYSTEM_PREFIX = (
 EPOCH_IDLE_CLOSE_MS = 90 * 60 * 1000
 EPOCH_MAX_SPAN_MS = 24 * 60 * 60 * 1000
 HEARTBEAT_INTERVAL_S = 5.0
+DUE_REMINDER_CHECK_INTERVAL_S = 15.0
 PROACTIVE_CHECK_INTERVAL_S = 60.0
 IMPULSE_DISK_FLUSH_INTERVAL_S = 300.0
 SHARD_COUNT = 64
@@ -198,6 +154,7 @@ try:
         OnboardingStateManager,
         default_credential_store,
         resolve_dual_model_slots,
+        resolve_secret_with_env_fallback,
     )
 except ImportError:
     KEYCHAIN_SERVICE = "ai.xuanwu.personal.credentials"
@@ -205,6 +162,7 @@ except ImportError:
     OnboardingStateManager = Any  # type: ignore[misc,assignment]
     default_credential_store = lambda: None  # type: ignore[assignment]
     resolve_dual_model_slots = lambda cfg, api_key="": {"preset": "local", "FAST": {"base_url": "http://127.0.0.1:8000/v1", "model": "fast"}, "DEEP": {"base_url": "http://127.0.0.1:8000/v1", "model": "deep"}}  # type: ignore[assignment]
+    resolve_secret_with_env_fallback = lambda store, acc, **_k: (store.get_secret(acc) if store is not None else "") or os.environ.get({"model_api_key": "XUANWU_MODEL_API_KEY", "feishu_app_secret": "XUANWU_FEISHU_APP_SECRET"}.get(acc, ""), "")  # type: ignore[assignment]
 
 try:
     from xcsoa_runtime.platform.platform_paths import XuanwuPlatformPaths
@@ -233,6 +191,7 @@ from xcsoa_runtime.personal_solo_router_and_cards import (
     build_personal_status_trace_card,
     compute_static_prefix_sha256,
     execute_personal_tool_call,
+    format_local_time_anchor,
     is_preference_intent,
     load_open_personal_reminders,
     should_deliver_interactive_card,
@@ -274,8 +233,10 @@ def load_daemon_runtime_context(
     store = credentials if credentials is not None else default_credential_store()
     mgr = OnboardingStateManager(paths=plat, credentials=store)
     cfg = mgr.load_config()
-    api_key = store.get_secret("model_api_key")
-    feishu_secret = store.get_secret("feishu_app_secret")
+    api_key = resolve_secret_with_env_fallback(store, "model_api_key")
+    feishu_secret = resolve_secret_with_env_fallback(store, "feishu_app_secret")
+    feishu_app_id = str(cfg.get("feishu_app_id") or "").strip()
+    feishu_domain = resolve_feishu_domain_key(cfg)
     slots = resolve_dual_model_slots(cfg, api_key=api_key)
     emb_cfg = resolve_embedding_config(
         edition="personal_solo",
@@ -285,8 +246,11 @@ def load_daemon_runtime_context(
         "data_root": str(plat.data_root()),
         "config": cfg,
         "keychain_service": KEYCHAIN_SERVICE,
-        "feishu_app_id": str(cfg.get("feishu_app_id") or "").strip(),
+        "feishu_app_id": feishu_app_id,
         "feishu_app_secret": feishu_secret,
+        "feishu_domain": feishu_domain,
+        "feishu_open_base": resolve_feishu_open_base(cfg, domain=feishu_domain),
+        "enable_live_resource_fetch": bool(feishu_app_id and feishu_secret),
         "model_api_key": api_key,
         "dual_slots": slots,
         "embedding_url": emb_cfg.url,
@@ -839,14 +803,20 @@ def _compose_slot_messages(
     history: list[dict[str, str]] | None,
     recalled_clues: list[str] | None,
     extra_messages: list[dict[str, Any]] | None,
+    *,
+    cfg: Mapping[str, Any] | None = None,
+    image_meta: Mapping[str, Any] | None = None,
+    model_name: str = "",
 ) -> list[dict[str, Any]]:
     tail_user = str(user_text or "").strip()
     if recalled_clues:
         clue_block = "\n".join(f"- {c}" for c in recalled_clues[:4])
         tail_user = f"{tail_user}\n\n[本地记忆线索]\n{clue_block}"
+    tail_user = f"{tail_user}\n\n{format_local_time_anchor(cfg=cfg)}"
+    user_content = format_user_turn_content_for_slot(tail_user, image_meta, model_name=model_name, cfg=cfg)
     messages: list[dict[str, Any]] = [{"role": "system", "content": system_prefix}]
     messages.extend({"role": str(h["role"]), "content": str(h["content"])} for h in (history or []) if h.get("content"))
-    messages.append({"role": "user", "content": tail_user})
+    messages.append({"role": "user", "content": user_content})
     if extra_messages:
         messages.extend(extra_messages)
     return messages
@@ -863,12 +833,17 @@ def build_slot_chat_request(
     extra_messages: list[dict[str, Any]] | None = None,
     include_tools: bool = True,
     tool_choice: str | None = None,
+    image_meta: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build OpenAI-compatible chat request for FAST or DEEP slot with 0-byte prefix & tools drift."""
     role_key = {True: "DEEP", False: "FAST"}[str(role or "").upper() == "DEEP"]
     slot = dict(runtime_ctx["dual_slots"][role_key])
     route = _build_slot_model_route(runtime_ctx, slot)
-    messages = _compose_slot_messages(system_prefix, user_text, history, recalled_clues, extra_messages)
+    cfg = runtime_ctx.get("config") if isinstance(runtime_ctx.get("config"), Mapping) else None
+    messages = _compose_slot_messages(
+        system_prefix, user_text, history, recalled_clues, extra_messages,
+        cfg=cfg, image_meta=image_meta, model_name=str(slot.get("model") or ""),
+    )
     tools_payload = list(PERSONAL_STATIC_TOOLS) if include_tools else None
     return build_dashscope_chat_request(
         route,
@@ -909,6 +884,22 @@ def handle_card_action(
     return handle_personal_card_action(runtime_ctx, action_payload, store=store, card_patch_fn=card_patch_fn)
 
 
+def _post_fast_with_single_retry(
+    req_spec: Mapping[str, Any],
+    post_fn: Callable[..., tuple[int, dict[str, Any]]],
+    *,
+    retry_delay_s: float = 0.4,
+) -> tuple[int, dict[str, Any]]:
+    try:
+        status, body = post_fn(req_spec["url"], req_spec["payload"], headers=req_spec["headers"], timeout_s=45.0)
+        if status not in (502, 503, 504):
+            return status, body
+    except _HTTP_IO_ERRORS:
+        pass
+    time.sleep(retry_delay_s)
+    return post_fn(req_spec["url"], req_spec["payload"], headers=req_spec["headers"], timeout_s=45.0)
+
+
 def _post_slot_with_fallback(
     runtime_ctx: Mapping[str, Any],
     *,
@@ -919,27 +910,25 @@ def _post_slot_with_fallback(
     extra_messages: list[dict[str, Any]],
     post_fn: Callable[..., tuple[int, dict[str, Any]]],
     tool_choice: str | None = None,
+    image_meta: Mapping[str, Any] | None = None,
 ) -> tuple[str, str, int, dict[str, Any]]:
     req_spec = build_slot_chat_request(
-        runtime_ctx, role=role, user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_messages, tool_choice=tool_choice
+        runtime_ctx, role=role, user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_messages, tool_choice=tool_choice, image_meta=image_meta,
     )
+    if role == "FAST":
+        st, bd = _post_fast_with_single_retry(req_spec, post_fn)
+        return "FAST", "", st, bd
     try:
         status, body = post_fn(req_spec["url"], req_spec["payload"], headers=req_spec["headers"], timeout_s=45.0)
-        if role == "DEEP" and status in (404, 429, 503):
-            fb = build_slot_chat_request(
-                runtime_ctx, role="FAST", user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_messages, tool_choice=tool_choice
-            )
-            fb_status, fb_body = post_fn(fb["url"], fb["payload"], headers=fb["headers"], timeout_s=45.0)
-            return "FAST", "DEEP", fb_status, fb_body
-        return role, "", status, body
+        if status not in (404, 429, 503):
+            return role, "", status, body
     except _HTTP_IO_ERRORS:
-        if role != "DEEP":
-            raise
-        fb = build_slot_chat_request(
-            runtime_ctx, role="FAST", user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_messages, tool_choice=tool_choice
-        )
-        fb_status, fb_body = post_fn(fb["url"], fb["payload"], headers=fb["headers"], timeout_s=45.0)
-        return "FAST", "DEEP", fb_status, fb_body
+        pass
+    fb = build_slot_chat_request(
+        runtime_ctx, role="FAST", user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_messages, tool_choice=tool_choice, image_meta=image_meta,
+    )
+    fb_status, fb_body = post_fn(fb["url"], fb["payload"], headers=fb["headers"], timeout_s=45.0)
+    return "FAST", "DEEP", fb_status, fb_body
 
 
 def _execute_one_guarded_tool_call(
@@ -975,6 +964,7 @@ def _run_model_tool_loop(
     recalled_clues: list[str],
     post_fn: Callable[..., tuple[int, dict[str, Any]]],
     on_tool_step: Callable[[int, str, list[str]], None] | None = None,
+    image_meta: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     extra_msgs: list[dict[str, Any]] = []
     completed_tools: list[str] = []
@@ -986,7 +976,7 @@ def _run_model_tool_loop(
     for step in range(MAX_TOOL_STEPS + 1):
         step_choice = {True: "none", False: None}[step >= MAX_TOOL_STEPS or hard_tripped]
         eff_role, step_fb, _, body = _post_slot_with_fallback(
-            runtime_ctx, role=eff_role, user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_msgs, post_fn=post_fn, tool_choice=step_choice
+            runtime_ctx, role=eff_role, user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_msgs, post_fn=post_fn, tool_choice=step_choice, image_meta=image_meta,
         )
         fb_from = fb_from or step_fb
         raw_usage = body.get("usage")
@@ -1120,14 +1110,16 @@ def _handle_p2p_message(
     )
     if not verdict.get("allowed"):
         return {"ok": False, "reason": verdict.get("reason", "DENIED")}
+    effective_chat = str(chat_id or sender_open_id or "p2p_owner")
+    save_owner_p2p_route_0600(runtime_ctx["data_root"], chat_id=effective_chat, owner_open_id=sender_open_id, now_ms=now_ms)
     att_bytes, att_mime = _fetch_feishu_message_resource_if_configured(runtime_ctx, message_id, raw_content, msg_type)
+    image_meta = extract_sanitized_image_from_inbound(raw_content, msg_type, att_bytes, runtime_ctx.get("data_root"))
     user_text = _parse_inbound_content(
         raw_content, msg_type=msg_type, attachment_bytes=att_bytes, mime_type=att_mime, data_root=runtime_ctx.get("data_root"),
     )
     if not user_text:
         return {"ok": False, "reason": "EMPTY_MESSAGE"}
     store = ledger or PersonalSoloLedgerStore(runtime_ctx["data_root"])
-    effective_chat = str(chat_id or sender_open_id or "p2p_owner")
     inserted, epoch_id = store.record_user_message(
         message_id=message_id,
         chat_id=effective_chat,
@@ -1168,6 +1160,7 @@ def _handle_p2p_message(
         card_reply_fn=eff_card_reply,
         card_patch_fn=eff_card_patch,
         now_ms=now_ms,
+        image_meta=image_meta,
     )
 
 
@@ -1218,6 +1211,7 @@ def _dispatch_model_and_reply(
     card_reply_fn: Callable[[str, str, str, Mapping[str, Any]], str],
     card_patch_fn: Callable[[str, str, str, Mapping[str, Any]], bool],
     now_ms: int | None = None,
+    image_meta: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     route_dec = auto_select_personal_slot_role(
         user_text, msg_type=msg_type, sticky_cache=sticky_cache, topic_key=f"{chat_id}:{epoch_id}"
@@ -1245,7 +1239,7 @@ def _dispatch_model_and_reply(
     t0 = time.monotonic()
     try:
         out = _run_model_tool_loop(
-            runtime_ctx, initial_role=role, user_text=clean_text, history=history, recalled_clues=clues, post_fn=post_fn, on_tool_step=_on_tool
+            runtime_ctx, initial_role=role, user_text=clean_text, history=history, recalled_clues=clues, post_fn=post_fn, on_tool_step=_on_tool, image_meta=image_meta,
         )
     except (_HTTP_IO_ERRORS + (KeyError, TypeError, sqlite3.Error)) as exc:
         receipt = store.write_fault_receipt(message_id, "MODEL_INVOKE", str(exc))
@@ -1414,7 +1408,7 @@ def run_personal_solo_daemon(*, check_only: bool = False) -> int:
     trust = inject_system_truststore()
     ctx = load_daemon_runtime_context()
     ctx["truststore"] = trust
-    probe = probe_feishu_ws_endpoint(ctx["feishu_app_id"], ctx["feishu_app_secret"])
+    probe = probe_feishu_ws_endpoint(ctx["feishu_app_id"], ctx["feishu_app_secret"], domain=str(ctx.get("feishu_domain") or ""))
     tok_probe = _probe_outbound_token_if_ws_ok(ctx, probe)
     if check_only:
         print(json.dumps({"handshake": probe, "outbound_token": _sanitize_token_probe_public(tok_probe), "dual_slots": ctx["dual_slots"], "truststore": trust}, ensure_ascii=False))
@@ -1463,6 +1457,7 @@ def _serve_feishu_long_connection(ctx: Mapping[str, Any]) -> int:
                 str(ctx["feishu_app_secret"]),
                 event_handler=_build_lark_event_handler(ctx, auth, executor, ledger),
                 log_level=lark.LogLevel.INFO,
+                domain=str(ctx.get("feishu_open_base") or resolve_feishu_open_base(ctx.get("config"))),
             )
 
             def _run_ws() -> None:
@@ -1603,6 +1598,7 @@ def _monitor_ws_with_heartbeat(
         return
     _write_status_file(status_file, "CONNECTED", _merge_preserved_outbound_fields(status_file, base_meta))
     last_hb = time.monotonic()
+    last_reminder = last_hb
     last_proactive = last_hb
     while not stop_ev.is_set() and ws_thread.is_alive():
         time.sleep(0.5)
@@ -1610,6 +1606,9 @@ def _monitor_ws_with_heartbeat(
         if now_m - last_hb >= HEARTBEAT_INTERVAL_S:
             _write_status_file(status_file, "CONNECTED", _merge_preserved_outbound_fields(status_file, base_meta))
             last_hb = now_m
+        if runtime_ctx is not None and (now_m - last_reminder) >= DUE_REMINDER_CHECK_INTERVAL_S:
+            scan_and_dispatch_due_personal_reminders(runtime_ctx)
+            last_reminder = now_m
         if runtime_ctx is not None and (now_m - last_proactive) >= PROACTIVE_CHECK_INTERVAL_S:
             tick_personal_idle_impulse(runtime_ctx)
             last_proactive = now_m

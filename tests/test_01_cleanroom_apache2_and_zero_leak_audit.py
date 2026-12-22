@@ -40,7 +40,7 @@ class Test01CleanroomApache2AndZeroLeakAudit(unittest.TestCase):
         ]
         self.assertEqual(bad_bins, [])
         test_files = sorted(p.name for p in (REPO_ROOT / "tests").glob("test_*.py"))
-        self.assertEqual(len(test_files), 6, f"Expected 6 distilled tests, got {test_files}")
+        self.assertEqual(len(test_files), 7, f"Expected 7 cleanroom proof tests, got {test_files}")
 
     def test_full_tree_zero_leaks_and_zero_ast_enterprise_imports(self) -> None:
         regex_hits: list[tuple[str, str]] = []

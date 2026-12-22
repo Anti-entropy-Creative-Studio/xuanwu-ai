@@ -7,6 +7,7 @@ Local-first, zero-write-lock, single-owner personal AI workbench with contextual
 
 - **修复 Windows 启动闪退 P0（`WIN-BOOT-06`）与主线程防假死**：双 Tauri 配置（`tauri.conf.json` 与 `tauri.windows.conf.json`）强制锁死 `app.windows[0].create = false` 与 `app.security = {"capabilities": ["default"], "csp": null}`，消除 `a webview with label 'main' already exists (exit 101)`；9 项 I/O 宿主命令升级为 `#[tauri::command(async)]`（保留 `xuanwu_export_file` 原生文件对话框）防止阻塞 Win32 主事件循环；`bound_capability` 补齐无尾部斜杠 `http://127.0.0.1:<port>` Origin ACL。
 - **建窗优先、NSIS 覆盖安装加固与云端真机冒烟**：`setup_desktop` 将后台向量与守护线程派生后移至主窗 `.build()?` 成功之后，消除建窗失败时的孤儿后台线程；NSIS 预安装与预卸载钩子补齐 `xuanwu_ai_personal_desktop.exe` 进程回收（100% 保留 `ledger.db` 与 `MEMORY.md`），并由 GitHub Actions Windows 真机冷启动 `:48776` 冒烟门禁把关，兼容从 `v1.0.1 / v1.0.2 / v1.0.3` 直接覆盖升级。
+- **飞书个人版内核 8 项实测修复**：净室无 `xcsoa_ext_public_web_kb` 时公网检索优雅降级 `OFFLINE_DEGRADED`；新增 `personal_memory_write` 工具 0o600 原子写入 `MEMORY.md` 动态习得记忆区；待办支持 `remind_at` 到期时间与 15 秒心跳状态优先主动提醒；当轮尾部注入本地壁钟时间锚点（`messages[0]` 0 字节漂移）；开启飞书附件实时拉取与视觉模型 `image_url` 多模态透传（纯文本模型诚实提示）；收紧 `code_card` 路径脱敏正则避免误伤中文斜杠词组；FAST 槽支持 1 次冷启动超时重试；支持飞书/Lark 国际版域名表切换与 Linux 环境变量密钥只读兜底。
 
 ## v1.0.3 核心升级 / What's New in v1.0.3
 
@@ -58,11 +59,24 @@ Local-first, zero-write-lock, single-owner personal AI workbench with contextual
   - [图 4：复调无头双界面架构](./docs/whitepaper/fig04_polyphonic_headless_dual_surface.svg)
   - [图 5：个人开源核与企业扩展边界](./docs/whitepaper/fig05_open_core_architecture_boundary.svg)
 
-## 快速运行 6 项端到端证明测试 / Distilled E2E Proof Tests (`< 6s`)
+## 快速运行契约证明测试 / Run Cleanroom Contract Tests
 
 ```bash
-python3 -IB -m unittest discover -s tests -p "test_*.py" -v
+PYTHONPATH=. python3 -B -m unittest discover -s tests -p "test_*.py" -v
 ```
+
+## CLI / Linux 最小运行依赖与环境变量 / CLI & Linux Dependencies
+
+桌面安装包已内置便携 Python 3.11 运行时；在无桌面 Linux 或源码 CLI 模式下直接运行飞书守护进程时，安装以下依赖即可：
+
+```bash
+pip install -r requirements.txt
+# 等价于：pip install lark-oapi truststore
+```
+
+- **飞书国际版（Lark）切换**：在 `onboarding_config.json` 中设置 `"feishu_domain": "lark"`，或启动时注入环境变量 `XUANWU_FEISHU_DOMAIN=lark`（自动路由至 `https://open.larksuite.com`）。
+- **Linux 无桌面钥匙串只读兜底**：当系统钥匙串/凭据库不可用时，可通过环境变量 `XUANWU_MODEL_API_KEY` 与 `XUANWU_FEISHU_APP_SECRET` 仅在内存注入密钥（绝不回写明文 JSON）。
+- **时区偏移覆盖**：可通过 `XUANWU_TZ_OFFSET_HOURS`（如 `8`）或配置项 `tz_offset_hours` 显式指定本地壁钟时区（Linux 裸 UTC 主机未显式配置时默认使用 `UTC+08:00`）。
 
 ## 开源协议与双层版权声明 / Dual Licensing & Legal Notices
 
