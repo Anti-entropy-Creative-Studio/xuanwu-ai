@@ -189,6 +189,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          $env:TMPDIR = $env:RUNNER_TEMP
           New-Item -ItemType Directory -Force -Path "desktop/tauri_dist" | Out-Null
           Copy-Item -Force "portal/dist/xuanwu_portal_v3_8_personal_solo_apache2.html" "desktop/tauri_dist/index.html"
           Push-Location "desktop/src-tauri"
