@@ -66,7 +66,7 @@ jobs:
           html_src = Path("portal/dist/xuanwu_portal_v3_8_personal_solo_apache2.html")
           assert html_src.is_file(), f"Missing {html_src}"
 
-          shell_upgrade = ("-installer" in tag.lower()) or tag.startswith("v1.0.1")
+          shell_upgrade = ("-installer" in tag.lower())
           with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
               zf.write(html_src, "www/index.html")
               for pkg in ("xcsoa_runtime", "xcsoa_m00", "xcsoa_m01", "xcsoa_ext_public_web_kb", "xcsoa_ext_state_triggers"):
@@ -102,22 +102,20 @@ jobs:
               json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
           )
           notes = "\n".join([
-              f"## Xuanwu AI Personal Solo `{tag}` (Hotpatch-Only Overlay)",
+              f"## Xuanwu AI Personal Solo `{tag}`",
               "",
-              "- **3 秒免重装热更（`requires_shell_installer: false`）**：已安装 `v1.0.1` 的 macOS / Windows 用户启动应用 1.8 秒后，顶栏自动提示「发现新版本 · 一键更新」，点击 3 秒即可完成热更（0 字节触碰 `PersonVault`、账本与系统钥匙串）。",
-              "- **核心修复（WIN-FS-04）**：",
-              "  - 启动期新增 `probe_feishu_tenant_token` 出站令牌硬门禁，命中飞书 `21001 / 10003 / 10014 / 99991663` 时直接回传中文换租户排障提示并阻断假绿灯；",
-              "  - 新增线程安全 `FeishuTenantTokenCache` 内存 TTL 缓存（遇 `99991663 / 99991661 / HTTP 401` 自动驱逐）与脱敏 `code` + `x-tt-logid` 诊断日志；",
-              "  - 新增零 DDL `Workspace/delivery_receipts.jsonl` 投递回执账本，未送达回复自动从历史与向量召回隔离，同号冷却期外免重算单次恢复，网络超时标为 `UNKNOWN_TIMEOUT` 不盲目重发；",
-              "  - 向导 Step 2/Step 3、顶栏与连接舱新增 `21001` 换租户指引与出站未授权告警条。",
+              "- **3 秒免重装热更 + Windows 1.0.3 桌面壳完整权限（`min_shell_version: \"1.0.3\"`）**：macOS 与新壳用户打开应用 1.8 秒后顶栏一键完成 3 秒热更；Windows `v1.0.1 / v1.0.2` 老壳用户请安装下方 `v1.0.3` `.exe` 以启用 Tauri 2.13 全部 10 项原生宿主命令 ACL（0 字节触碰 `PersonVault`、账本与钥匙串）。",
+              "- **v1.0.3 核心升级**：",
+              "  - **情境主动管家（`xcsoa_runtime/steward/`）**：刚背完单词/完成任务即刻触发轻量关怀，饭点/晚安由侧车结合 F0 长期记忆动态推演具体茶饮与菜品（0 条硬编码死菜名）；",
+              "  - **四路共享预算合流篮子（`ProactiveCoalescingBasket`）**：早安、习惯、周报、主动关怀四路免打扰合流，用户刚提过用餐自动核销当餐配额；",
+              "  - **多态附件解析与四路混合召回**：支持 PDF/DOCX/XLSX/PNG 附件安全解析清洗（纯标准库无三方依赖兜底 + 路径穿越拦截），四路 RRF 融合 + 512 条向量 LRU 缓存 + 滑窗溢出无损字面量锚点；",
+              "  - **Fail-Closed 安全加固与护盘心跳**：每实例 `0o600` 随机双密钥卡片防重放签名、60s/300s 节流心跳消除写盘风暴、`personal_solo_daemon.py` 模块化解耦与 `esbuild` 完整重编门户。",
               "- **热更包校验**：`xuanwu_personal_hotpatch.zip`（`{bytes}` B，SHA-256 `{sha}`）。".format(bytes=manifest["archive_bytes"], sha=sha256),
               "",
-              "### 首次安装用户 / Full Installers (v1.0.1 Base + Auto 3s Hotpatch)",
-              "- **macOS Apple Silicon (.dmg, 490.8 MB)**: https://github.com/Anti-entropy-Creative-Studio/xuanwu-ai/releases/download/v1.0.1-personal-solo/Xuanwu_AI_Personal_v1.0.1_macos_arm64.dmg",
-              "- **Windows 10/11 x64 (.exe, 444.6 MB)**: https://github.com/Anti-entropy-Creative-Studio/xuanwu-ai/releases/download/v1.0.1-personal-solo/Xuanwu_AI_Personal_v1.0.1_windows_x64_setup.exe",
-              "- **技术白皮书 (PDF)**: https://github.com/Anti-entropy-Creative-Studio/xuanwu-ai/releases/download/v1.0.1-personal-solo/Xuanwu_AI_Technical_Whitepaper_v1.1.pdf",
-              "",
-              "首次安装 `v1.0.1` 满血安装包后打开应用，1.8 秒后顶栏将自动检测到本热修包并一键升至 `" + tag + "`。",
+              "### 完整桌面安装包 / Full Installers (`v1.0.3`)",
+              "- **macOS Apple Silicon (.dmg)**: 见下方 Release 附件 `Xuanwu_AI_Personal_v1.0.3_macos_arm64.dmg`",
+              "- **Windows 10/11 x64 (.exe)**: 由 GitHub Actions 自动构建并挂载 `Xuanwu_AI_Personal_v1.0.3_windows_x64_setup.exe`",
+              "- **技术白皮书 (PDF)**: 见下方 Release 附件 `Xuanwu_AI_Technical_Whitepaper_v1.1.pdf`",
           ]) + "\n"
           (out_dir / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8")
           print(json.dumps(manifest, ensure_ascii=False, indent=2))
@@ -158,7 +156,7 @@ jobs:
         run: |
           TAG_VER=$(echo "${GITHUB_REF_NAME}" | sed -nE 's/^v([0-9]+\.[0-9]+\.[0-9]+).*/\1/p')
           VERSION="${{ inputs.version }}"
-          if [ -z "$VERSION" ]; then VERSION="${TAG_VER:-1.0.1}"; fi
+          if [ -z "$VERSION" ]; then VERSION="${TAG_VER:-1.0.3}"; fi
           python3 -B desktop/scripts/build_personal_desktop_app.py \
             --portal-html portal/dist/xuanwu_portal_v3_8_personal_solo_apache2.html \
             --onboarding-dir desktop/onboarding_assets \
@@ -191,13 +189,21 @@ jobs:
         run: |
           $Ver = "${{ inputs.version }}"
           if ([string]::IsNullOrWhiteSpace($Ver) -and $env:GITHUB_REF_NAME -match '^v(\d+\.\d+\.\d+)') { $Ver = $Matches[1] }
-          if ([string]::IsNullOrWhiteSpace($Ver)) { $Ver = "1.0.1" }
+          if ([string]::IsNullOrWhiteSpace($Ver)) { $Ver = "1.0.3" }
           ./packaging/windows_nsis/build_windows_all_in_one.ps1 -Version $Ver
           Get-FileHash -Algorithm SHA256 desktop/dist_bundles/Xuanwu_AI_Personal_*_windows_x64_setup.exe | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path -Leaf $_.Path)" } | Set-Content -Encoding utf8 desktop/dist_bundles/SHA256SUMS_WINDOWS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: xuanwu-personal-windows-x64-exe
           path: |
+            desktop/dist_bundles/Xuanwu_AI_Personal_*_windows_x64_setup.exe
+            desktop/dist_bundles/SHA256SUMS_WINDOWS.txt
+      - name: Attach Windows x64 EXE to GitHub Release (workflow_dispatch)
+        if: github.event_name == 'workflow_dispatch' && inputs.build_installers == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ inputs.version }}-personal-solo
+          files: |
             desktop/dist_bundles/Xuanwu_AI_Personal_*_windows_x64_setup.exe
             desktop/dist_bundles/SHA256SUMS_WINDOWS.txt
 

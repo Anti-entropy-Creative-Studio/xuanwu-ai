@@ -6,7 +6,7 @@
   embeddinggemma-300m-qat GGUF (external download, never committed to Git), and offline Retina 2K onboarding MP4.
 #>
 param(
-    [string]$Version = "1.0.1",
+    [string]$Version = "1.0.3",
     [string]$PythonStandaloneUrl = "https://github.com/astral-sh/python-build-standalone/releases/download/20251014/cpython-3.11.14+20251014-x86_64-pc-windows-msvc-install_only.tar.gz",
     [string]$LlamaWinZipUrl = "https://github.com/ggml-org/llama.cpp/releases/download/b13502/llama-b13502-bin-win-cpu-x64.zip",
     [string]$GgufUrl = "https://huggingface.co/ggml-org/embeddinggemma-300m-qat-q8_0-GGUF/resolve/main/embeddinggemma-300m-qat-Q8_0.gguf",
@@ -24,7 +24,7 @@ $StageWwwDir = Join-Path $ScriptDir "staging_www"
 $TempPyStage = Join-Path $env:TEMP "xuanwu_personal_py311_stage"
 $DistDir = Join-Path $RepoRoot "desktop\dist_bundles"
 
-Write-Host "[1/6] Staging portable Python 3.11 outside repo and running 15/15 cleanroom contract tests"
+Write-Host "[1/6] Staging portable Python 3.11 outside repo and running 6/6 cleanroom E2E proof tests"
 if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
 if (Test-Path $StageWwwDir) { Remove-Item -Recurse -Force $StageWwwDir }
 if (Test-Path $TempPyStage) { Remove-Item -Recurse -Force $TempPyStage }

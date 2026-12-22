@@ -11,10 +11,14 @@ Zero elif, <= 4 AST branches per function, zero SQL DDL, zero bare except, zero 
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 from pathlib import Path
+import struct
 from typing import Any, Callable, Mapping
 import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
 
 from xcsoa_runtime.personal_solo_security import (
     _HTTP_IO_ERRORS,
@@ -33,6 +37,13 @@ _EXT_TO_MIME: Mapping[str, str] = {
     ".txt": "text/plain",
 }
 MAX_EXTRACTED_ATTACHMENT_CHARS = 6000
+_STDLIB_MAX_ZIP_ENTRIES = 2048
+_STDLIB_MAX_ZIP_BYTES = 32 * 1024 * 1024
+_OOXML_MEMBER_PREFIXES: Mapping[str, tuple[str, ...]] = {
+    ".docx": ("word/document.xml",),
+    ".xlsx": ("xl/sharedStrings.xml", "xl/worksheets/sheet"),
+    ".pptx": ("ppt/slides/slide",),
+}
 
 
 def _extract_post_rich_text(obj: Mapping[str, Any]) -> str:
@@ -73,26 +84,105 @@ def _resolve_sandboxed_attachment_bytes(
         return None
 
 
-def _extract_file_attachment_text(file_name: str, raw_bytes: bytes, mime_type: str) -> str:
+def _stdlib_parse_safe_xml_text(xml_bytes: bytes) -> str:
+    head = xml_bytes[:4096].lower()
+    if b"<!doctype" in head or b"<!entity" in head:
+        return ""
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError:
+        return ""
+    tokens = [tok.strip() for tok in root.itertext()]
+    return " ".join(filter(None, tokens))
+
+
+def _read_zip_ooxml_chunks(raw_bytes: bytes, prefixes: tuple[str, ...]) -> list[str]:
+    with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+        infos = zf.infolist()
+        if len(infos) > _STDLIB_MAX_ZIP_ENTRIES or sum(i.file_size for i in infos) > _STDLIB_MAX_ZIP_BYTES:
+            return []
+        names = sorted(i.filename for i in infos)
+        members = [n for n in names if n.endswith(".xml") and any(n == p or n.startswith(p) for p in prefixes)]
+        return [_stdlib_parse_safe_xml_text(zf.read(m)) for m in members]
+
+
+def _extract_stdlib_ooxml_spans(ext: str, raw_bytes: bytes) -> list[dict[str, str]]:
+    prefixes = _OOXML_MEMBER_PREFIXES.get(ext)
+    if not prefixes:
+        return []
+    try:
+        chunks = _read_zip_ooxml_chunks(raw_bytes, prefixes)
+    except (zipfile.BadZipFile, OSError, ValueError):
+        return []
+    joined = "\n".join(filter(None, chunks)).strip()
+    if not joined:
+        return []
+    return [{"raw_span": joined}]
+
+
+def _extract_spans_with_stdlib_fallback(ext: str, eff_mime: str, raw_bytes: bytes, file_name: str) -> list[dict[str, Any]]:
     from xcsoa_runtime.context.derived.p09_contextual_sidecar import extract_polymorphic_spans
 
+    try:
+        return extract_polymorphic_spans(eff_mime, raw_bytes, title=file_name)
+    except ImportError:
+        return _extract_stdlib_ooxml_spans(ext, raw_bytes)
+    except (ValueError, RuntimeError, OSError):
+        return []
+
+
+def _extract_file_attachment_text(file_name: str, raw_bytes: bytes, mime_type: str) -> str:
     ext = Path(file_name).suffix.lower()
     eff_mime = str(mime_type or "").strip() or _EXT_TO_MIME.get(ext, "application/octet-stream")
-    try:
-        spans = extract_polymorphic_spans(eff_mime, raw_bytes, title=file_name)
-    except (ValueError, RuntimeError, OSError):
-        return f"[用户发送了文件：{file_name[:64]}]"
-    joined = "\n".join(str(sp.get("raw_span") or "").strip() for sp in spans if str(sp.get("raw_span") or "").strip())
+    spans = _extract_spans_with_stdlib_fallback(ext, eff_mime, raw_bytes, file_name)
+    raw_texts = [str(sp.get("raw_span") or "").strip() for sp in spans]
+    joined = "\n".join(filter(None, raw_texts))
     if not joined:
         return f"[用户发送了文件：{file_name[:64]}]"
     return f"[文件附件已解析: {file_name[:64]}]\n{joined[:MAX_EXTRACTED_ATTACHMENT_CHARS]}"
 
 
-def _extract_image_attachment_summary(raw_bytes: bytes) -> str:
-    from xcsoa_runtime.media.safe_public_image_fetcher import SafeImageRejectedError, sanitize_and_reencode_image
+def _stdlib_raster_dimensions(fmt: str, raw_bytes: bytes) -> tuple[int, int]:
+    if fmt == "PNG" and len(raw_bytes) >= 24:
+        w, h = struct.unpack(">II", raw_bytes[16:24])
+        return int(w), int(h)
+    if fmt == "GIF" and len(raw_bytes) >= 10:
+        w, h = struct.unpack("<HH", raw_bytes[6:10])
+        return int(w), int(h)
+    return 0, 0
+
+
+def _stdlib_verify_raster_image(raw_bytes: bytes) -> tuple[str, int, int, bytes]:
+    from xcsoa_runtime.media.safe_public_image_fetcher import (
+        MAX_IMAGE_BYTES,
+        MAX_IMAGE_PIXELS,
+        SafeImageRejectedError,
+        detect_allowed_image_magic,
+    )
+
+    if len(raw_bytes) > MAX_IMAGE_BYTES:
+        raise SafeImageRejectedError("IMAGE_EXCEEDS_5MB_LIMIT")
+    fmt = detect_allowed_image_magic(raw_bytes)
+    w, h = _stdlib_raster_dimensions(fmt, raw_bytes)
+    if w < 0 or h < 0 or (w * h) > MAX_IMAGE_PIXELS:
+        raise SafeImageRejectedError("IMAGE_EXCEEDS_24MP_LIMIT")
+    return fmt, w, h, raw_bytes
+
+
+def _sanitize_image_with_fallback(raw_bytes: bytes) -> tuple[str, int, int, bytes]:
+    from xcsoa_runtime.media.safe_public_image_fetcher import sanitize_and_reencode_image
 
     try:
-        fmt, w, h, clean_bytes = sanitize_and_reencode_image(raw_bytes)
+        return sanitize_and_reencode_image(raw_bytes)
+    except ImportError:
+        return _stdlib_verify_raster_image(raw_bytes)
+
+
+def _extract_image_attachment_summary(raw_bytes: bytes) -> str:
+    from xcsoa_runtime.media.safe_public_image_fetcher import SafeImageRejectedError
+
+    try:
+        fmt, w, h, clean_bytes = _sanitize_image_with_fallback(raw_bytes)
     except (SafeImageRejectedError, ValueError, OSError):
         return "[图片附件未通过安全校验，已隔离]"
     sha_prefix = hashlib.sha256(clean_bytes).hexdigest()[:12]
