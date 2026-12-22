@@ -70,6 +70,7 @@ from xcsoa_runtime.personal_solo_cards_v105 import (
     build_turtle_final_card,
     dispatch_v105_card_callback,
     parse_personal_reminder_due_ms,
+    repair_personal_tool_json_args,
     save_personal_memory_entry,
 )
 from xcsoa_runtime.workspace.live_status_card_trace import build_schema2_status_trace_card
@@ -849,7 +850,14 @@ def _record_turn_evidence(ctx: Mapping[str, Any], lines: list[str]) -> None:
 
 
 def _exec_memory_search(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[str, Any]:
-    query = str(args.get("query") or "").strip()
+    from xcsoa_runtime.personal_solo_steward_and_tools import (
+        lookup_cached_doc_section_query,
+        pull_historical_feishu_files_from_raw_ledger,
+    )
+    query = str(args.get("query") or "").strip()[:160]
+    doc_hits = lookup_cached_doc_section_query(query, data_root=ctx.get("data_root")) or pull_historical_feishu_files_from_raw_ledger(query, ctx)
+    if doc_hits:
+        return {"ok": True, "tool": "personal_memory_search", "query": query, "mode": "DOC_PROGRESSIVE_SECTION", "hits": doc_hits}
     data_root = Path(str(ctx.get("data_root") or "."))
     mem_file = data_root / "PersonVault" / "owner" / "MEMORY.md"
     hits: list[str] = []
@@ -933,30 +941,37 @@ def _parse_opensearch_hits(parsed: Any) -> list[dict[str, str]]:
     return [{"title": str(t)[:120], "url": str(u)[:180], "snippet": str(t)[:240]} for t, u in zip(parsed[1][:3], parsed[3][:3])]
 
 
+def _fetch_single_opensearch_url(url: str, web_fetch_fn: Callable[[str], Any] | None) -> list[dict[str, str]] | None:
+    from xcsoa_runtime.model_provider.pinned_sni_transport import PinnedTransportError, execute_pinned_http_request
+
+    try:
+        if callable(web_fetch_fn):
+            raw = web_fetch_fn(url)
+            body_text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+            return _parse_opensearch_hits(json.loads(body_text))
+        resp = execute_pinned_http_request(url, method="GET", timeout_s=4.0)
+        return _parse_opensearch_hits(json.loads(resp.body.decode("utf-8", errors="replace"))) if resp.status == 200 else None
+    except (PinnedTransportError, OSError, ValueError, RuntimeError, TimeoutError):
+        return None
+
+
 def _run_default_public_web_probe(
     query: str,
     *,
     web_fetch_fn: Callable[[str], Any] | None = None,
 ) -> tuple[str, list[dict[str, str]]]:
     from urllib.parse import quote
-    from xcsoa_runtime.model_provider.pinned_sni_transport import (
-        PinnedTransportError,
-        execute_pinned_http_request,
-    )
 
-    url = f"https://en.wikipedia.org/w/api.php?action=opensearch&limit=3&format=json&search={quote(query)}"
-    try:
-        if callable(web_fetch_fn):
-            raw = web_fetch_fn(url)
-            body_text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
-        else:
-            resp = execute_pinned_http_request(url, method="GET", timeout_s=4.0)
-            if resp.status != 200:
-                return "OFFLINE_DEGRADED", []
-            body_text = resp.body.decode("utf-8", errors="replace")
-        return "LIVE_OK", _parse_opensearch_hits(json.loads(body_text))
-    except (PinnedTransportError, OSError, ValueError, RuntimeError, TimeoutError):
-        return "OFFLINE_DEGRADED", []
+    has_cjk = any("\u4e00" <= ch <= "\u9fff" for ch in str(query or ""))
+    hosts = ("zh.wikipedia.org", "en.wikipedia.org") if has_cjk else ("en.wikipedia.org", "zh.wikipedia.org")
+    any_ok = False
+    for host in hosts:
+        url = f"https://{host}/w/api.php?action=opensearch&limit=3&format=json&search={quote(query)}"
+        hits = _fetch_single_opensearch_url(url, web_fetch_fn)
+        any_ok = any_ok or (hits is not None)
+        if hits:
+            return "LIVE_OK", hits
+    return ("LIVE_OK", []) if any_ok else ("OFFLINE_DEGRADED", [])
 
 
 def _load_public_web_kb_bridge() -> Any | None:
@@ -966,6 +981,17 @@ def _load_public_web_kb_bridge() -> Any | None:
     except ImportError:
         return None
 
+
+
+def _exec_default_or_resilient_web_probe(base: Mapping[str, Any], query: str, ctx: Mapping[str, Any]) -> dict[str, Any]:
+    if callable(ctx.get("web_fetch_fn")):
+        status, hits = _run_default_public_web_probe(query, web_fetch_fn=ctx["web_fetch_fn"])
+        _record_turn_evidence(ctx, [f"公开查证：{h['title']} {h['url']}".strip() for h in hits[:3]])
+        return {**base, "search_status": status, "degraded": status != "LIVE_OK", "hits": hits}
+    from xcsoa_runtime.personal_solo_steward_and_tools import run_resilient_personal_web_search
+    probe = run_resilient_personal_web_search(query)
+    _record_turn_evidence(ctx, [f"公开查证：{h['title']} {h['url']}".strip() for h in probe["hits"][:3]])
+    return {**base, **probe}
 
 def _exec_public_web_search(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[str, Any]:
     web_kb = _load_public_web_kb_bridge()
@@ -987,10 +1013,7 @@ def _exec_public_web_search(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> 
             return {**base, "search_status": "LIVE_OK", "hits": hits}
         except (OSError, ValueError, RuntimeError, TimeoutError):
             return {**base, "search_status": "OFFLINE_DEGRADED", "hits": []}
-    fetch_fn = ctx.get("web_fetch_fn") if callable(ctx.get("web_fetch_fn")) else None
-    status, hits = _run_default_public_web_probe(query, web_fetch_fn=fetch_fn)
-    _record_turn_evidence(ctx, [f"公开查证：{h['title']} {h['url']}".strip() for h in hits[:3]])
-    return {**base, "search_status": status, "hits": hits}
+    return _exec_default_or_resilient_web_probe(base, query, ctx)
 
 
 def _canonical_personal_todos_path(data_root: Path | str) -> Path:
@@ -1040,6 +1063,8 @@ def _write_personal_todos_atomic_0600(data_root: Path | str, items: list[dict[st
         if os.path.exists(tmp_name):
             os.unlink(tmp_name)
         raise
+    from xcsoa_runtime.personal_solo_steward_and_tools import sync_personal_todos_to_iphone_ics_0600
+    sync_personal_todos_to_iphone_ics_0600(data_root, items)
     return target
 
 
@@ -1331,21 +1356,41 @@ _TOOL_DISPLAY_NAMES: dict[str, str] = {
 }
 
 
+_PERSONAL_ARG_ALIAS_MAP: Mapping[str, tuple[tuple[str, str], ...]] = MappingProxyType({
+    "personal_memory_search": (("keyword", "query"), ("q", "query"), ("text", "query")),
+    "personal_memory_save": (("content", "fact"), ("text", "fact"), ("memory", "fact")),
+    "personal_memory_write": (("content", "fact"), ("text", "fact"), ("memory", "fact")),
+    "personal_public_web_search": (("keyword", "query"), ("q", "query"), ("search_query", "query")),
+    "personal_python_eval": (("expression", "code"), ("script", "code")),
+    "personal_todo_and_triggers": (("task", "title"), ("content", "title"), ("when", "due_text"), ("time", "due_text")),
+    "personal_feishu_react": (("emoji", "emoji_type"), ("reaction", "emoji_type")),
+    "personal_card_propose": (("question", "prompt"), ("choices", "options")),
+})
+
+
+def _normalize_personal_tool_arg_aliases(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
+    out = dict(args)
+    for alias_key, canonical_key in _PERSONAL_ARG_ALIAS_MAP.get(tool_name, ()):
+        if canonical_key not in out and alias_key in out:
+            out[canonical_key] = out[alias_key]
+    return out
+
+
 def execute_personal_tool_call(name: str, raw_arguments: Any, runtime_ctx: Mapping[str, Any]) -> dict[str, Any]:
-    """Dispatch one bounded kernel tool call via pure table lookup."""
-    handler = _TOOL_EXECUTOR_TABLE.get(str(name or "").strip())
+    """Dispatch one bounded kernel tool call via pure table lookup with malformed-JSON self-heal."""
+    tname = str(name or "").strip()
+    handler = _TOOL_EXECUTOR_TABLE.get(tname)
     if handler is None:
-        return {"ok": False, "error": "UNKNOWN_PERSONAL_TOOL", "tool": str(name)}
-    parsed_args: Mapping[str, Any] = {}
-    if isinstance(raw_arguments, Mapping):
-        parsed_args = raw_arguments
-    if isinstance(raw_arguments, str) and raw_arguments.strip():
-        try:
-            loaded = json.loads(raw_arguments)
-            parsed_args = loaded if isinstance(loaded, Mapping) else {}
-        except ValueError:
-            parsed_args = {}
-    return handler(parsed_args, runtime_ctx)
+        return {"ok": False, "error": "UNKNOWN_PERSONAL_TOOL", "tool": tname}
+    ok, parsed_args = repair_personal_tool_json_args(raw_arguments)
+    if not ok:
+        return {
+            "ok": False,
+            "error": "TOOL_ARGS_MALFORMED",
+            "tool": tname,
+            "hint": "工具参数 JSON 解析未通过，请输出合法的 JSON 对象参数后重试，勿使用未转义引号或截断括号。",
+        }
+    return handler(_normalize_personal_tool_arg_aliases(tname, parsed_args), runtime_ctx)
 
 
 def build_personal_status_trace_card(

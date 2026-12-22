@@ -244,6 +244,15 @@ class ProactiveCoalescingBasket:
             return "FOLDED_INTO_WEEKLY_REPORT"
         return self._check_timing_and_slot_block(state, now_wall_ms=now_wall_ms, instant_task_trigger=instant_task_trigger, meal_slot=meal_slot)
 
+    @staticmethod
+    def _is_unacked_backoff_active(unacked: int, last_sent: int, now_wall_ms: int, instant_task_trigger: bool) -> bool:
+        if instant_task_trigger or unacked < MAX_UNACKED_BEFORE_BACKOFF:
+            return False
+        if last_sent <= 0:
+            return True
+        backoff_ms = MIN_NON_INSTANT_GAP_MS * (2 ** min(3, unacked - 1))
+        return (int(now_wall_ms) - last_sent) < backoff_ms
+
     def _check_timing_and_slot_block(
         self,
         state: Mapping[str, Any],
@@ -253,15 +262,28 @@ class ProactiveCoalescingBasket:
         meal_slot: str,
     ) -> str | None:
         unacked = max(0, int(state.get("unacked_streak") or 0))
-        if unacked >= MAX_UNACKED_BEFORE_BACKOFF and not instant_task_trigger:
-            return "BLOCKED_UNACKED_EXPONENTIAL_BACKOFF"
         last_sent = int(state.get("last_sent_wall_ms") or 0)
+        if self._is_unacked_backoff_active(unacked, last_sent, now_wall_ms, instant_task_trigger):
+            return "BLOCKED_UNACKED_EXPONENTIAL_BACKOFF"
         if not instant_task_trigger and last_sent > 0 and (int(now_wall_ms) - last_sent) < MIN_NON_INSTANT_GAP_MS:
             return "BLOCKED_MIN_150M_INTERVAL"
         clean_slot = str(meal_slot or "NONE").upper()
         if clean_slot != "NONE" and clean_slot in set(state.get("consumed_meal_slots") or ()):
             return f"BLOCKED_MEAL_SLOT_CONSUMED:{clean_slot}"
         return None
+
+    def rollback_failed_dispatch(self, *, date_key: str, consumed_meal_slot: str = "NONE") -> None:
+        """Restore daily quota and unacked streak if physical channel dispatch returned False."""
+        def _undo(raw_state: dict[str, Any]) -> tuple[None, bool]:
+            if str(raw_state.get("date_key") or "") != str(date_key):
+                return None, False
+            raw_state["daily_sent_count"] = max(0, int(raw_state.get("daily_sent_count") or 0) - 1)
+            raw_state["unacked_streak"] = max(0, int(raw_state.get("unacked_streak") or 0) - 1)
+            slots = [s for s in (raw_state.get("consumed_meal_slots") or ()) if s != str(consumed_meal_slot or "").upper()]
+            raw_state["consumed_meal_slots"] = slots
+            return None, True
+
+        self._with_locked_state(_undo)
 
     def admit_and_drain(
         self,

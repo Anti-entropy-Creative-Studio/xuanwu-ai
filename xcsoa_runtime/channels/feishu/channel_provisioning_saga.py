@@ -26,7 +26,7 @@ import time
 from types import MappingProxyType
 from typing import Any, Callable, Literal, Mapping
 
-CabinKind = Literal["CABIN_STUDIO_INTEL", "CABIN_HEALTH_DIET"]
+CabinKind = Literal["CABIN_TOPIC_DIGEST", "CABIN_HEALTH_DIET"]
 SagaStage = Literal[
     "STAGE_1_VERIFY_APPROVAL",
     "STAGE_2_CREATE_REMOTE_CHAT",

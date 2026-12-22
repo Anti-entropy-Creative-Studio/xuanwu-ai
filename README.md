@@ -96,3 +96,9 @@ pip install -r requirements.txt
 | 法定归属声明与第三方开源组件 | [NOTICE](./NOTICE) · [THIRD_PARTY_NOTICES.txt](./THIRD_PARTY_NOTICES.txt) | 任何基于 Apache-2.0 分发派生代码的下游项目须完整保留 `NOTICE` 并先行移除或替换全部专有音乐、美术、视频与品牌资产 |
 
 - 模型权重（`*.gguf`）与离线音频轨道不提交进 Git 仓库，仅在构建官方安装包（macOS `.dmg` / Windows `.exe`）时注入应用资源目录。
+
+## Acknowledgements
+
+- Thanks to @az342 for live end-to-end Feishu interaction testing, uncovering kernel multi-turn continuity bottlenecks, and refining reminder and interactive card UX.
+- Thanks to @uwenyu for diagnosing onboarding four-stage self-check false-red states, hot-updater ACL rejection feedback, and tutorial video playback and download receipt UX.
+- Thanks to @lyrapetal for cross-version Windows 10/11 beta testing across v1.0.0 to v1.0.5, identifying single-instance boot guards, attachment summary grounding (`WIN-FS-08`), and multi-source resilient web search (`WIN-WEB-09`).

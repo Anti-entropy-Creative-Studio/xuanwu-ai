@@ -55,6 +55,7 @@ class ImpulseEngine(ImpulseStateMachine):
         outbox_fsm: Any = None,
         send_fn: Callable[[dict[str, Any]], bool] | None = None,
         lifecycle_hooks: Mapping[str, Callable[..., Any]] | None = None,
+        editorial_pass_fn: Callable[..., tuple[bool, str, str, str]] | None = None,
     ) -> tuple[ImpulseDecision, dict[str, Any] | None]:
         import random as _random
 
@@ -68,6 +69,7 @@ class ImpulseEngine(ImpulseStateMachine):
             drive_boost=drive_boost,
             speak_roll=eff_speak,
             arm_roll=eff_arm,
+            editorial_pass_fn=editorial_pass_fn,
         )
         projected = project_impulse_decision_card(decision, surface=surface)
         if projected is not None and callable(send_fn):
@@ -144,6 +146,7 @@ def run_idle_impulse_heartbeat_tick(
     speak_roll: float | None = None,
     send_fn: Callable[[dict[str, Any]], bool] | None = None,
     lifecycle_hooks: Mapping[str, Callable[..., Any]] | None = None,
+    editorial_pass_fn: Callable[..., tuple[bool, str, str, str]] | None = None,
 ) -> tuple[ImpulseDecision, dict[str, Any] | None]:
     """Run one Darwin-safe idle impulse tick using SystemRandom(), 0o600 state, and real lifecycle hooks."""
     import datetime as _dt
@@ -182,6 +185,7 @@ def run_idle_impulse_heartbeat_tick(
         outbox_fsm=outbox,
         send_fn=send_fn,
         lifecycle_hooks=lifecycle_hooks,
+        editorial_pass_fn=editorial_pass_fn,
     )
 
 

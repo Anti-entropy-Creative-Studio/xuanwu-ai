@@ -178,6 +178,9 @@ def is_arm_physically_enabled(arm: ImpulseArm, ctx: ImpulseContext) -> bool:
 
 
 def _is_arm_input_ready(arm: ImpulseArm, arm_inputs: Mapping[str, Any]) -> bool:
+    if arm == "ACT_CURIOSITY_SURF_SHARE":
+        item = arm_inputs.get("curiosity_item")
+        return isinstance(item, Mapping) and bool(str(item.get("title") or "").strip())
     if arm == "ACT_CARE_MEAL_CARD":
         from xcsoa_runtime.steward.proactive_steward_fsm import synthesize_dynamic_meal_options_via_sidecar
         return bool(synthesize_dynamic_meal_options_via_sidecar(arm_inputs))

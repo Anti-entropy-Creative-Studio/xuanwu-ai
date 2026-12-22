@@ -290,6 +290,12 @@ class ProactiveContextualSynthesisFSM:
     def _yield_outcome(self, trail: list[StewardState], reason: str, raw_bytes: int = 0) -> StewardRunOutcome:
         return StewardRunOutcome("YIELDED_QUIET", False, reason, "", "NONE", (), raw_bytes, tuple(trail))
 
+
+    def _rollback_basket_on_failed_dispatch(self, ok: bool, event: StewardTriggerEvent, dec: StewardSidecarDecision) -> None:
+        rb = getattr(self._basket, "rollback_failed_dispatch", None)
+        if not ok and callable(rb):
+            rb(date_key=event.date_key, consumed_meal_slot=dec.consumed_meal_slot)
+
     def _arbitrate_and_dispatch(
         self,
         state: StewardState,
@@ -312,6 +318,7 @@ class ProactiveContextualSynthesisFSM:
             return self._yield_outcome(trail, verdict.reason)
         state = _advance_state(state, "BASKET_OK", trail)
         ok = bool(self._dispatch(event, dec, verdict.coalesced_clues))
+        self._rollback_basket_on_failed_dispatch(ok, event, dec)
         final_st = _advance_state(state, "DISPATCH_OK" if ok else "YIELD", trail)
         return StewardRunOutcome(
             final_state=final_st,

@@ -133,7 +133,9 @@ def format_cn_local_clock_anchor(ts_ms: int | None, tz: datetime.timezone) -> st
 
 
 def prepend_quoted_parent_context(user_text: str, quoted_text: str) -> str:
-    clean_q = sanitize_human_surface_text(quoted_text)[:400]
+    raw_q = str(quoted_text or "")
+    cap = 4000 if "[文件附件已解析:" in raw_q else 600
+    clean_q = sanitize_human_surface_text(raw_q)[:cap]
     if not clean_q:
         return user_text
     return f"【引用本会话前序消息】{clean_q}\n\n{user_text}"
@@ -559,6 +561,55 @@ def build_personal_choice_card(
     return enforce_card_byte_limit(stamped, fallback_title=safe_title)
 
 
+def _normalize_morning_card_topics(epoch_id: str, topic_summary: str, topics: Sequence[Mapping[str, Any]] | None) -> list[dict[str, Any]]:
+    if topics:
+        return [
+            {
+                "epoch_id": str(t.get("epoch_id") or t.get("work_id") or epoch_id),
+                "one_line_summary": sanitize_human_surface_text(str(t.get("one_line_summary") or topic_summary))[:80] or "昨日未完话题",
+                "turns": max(1, int(t.get("turns") or 1)),
+            }
+            for t in list(topics)[:4]
+        ]
+    brief = sanitize_human_surface_text(topic_summary)[:160] or "昨晚还有一段讨论尚未收尾"
+    return [{"epoch_id": epoch_id, "one_line_summary": brief, "turns": 2}]
+
+
+def _build_morning_topic_buttons(items: list[dict[str, Any]], date_key: str, chat_id: str, owner_open_id: str) -> list[dict[str, Any]]:
+    multi = len(items) > 1
+    btns: list[dict[str, Any]] = []
+    for idx, it in enumerate(items, 1):
+        lbl = f"{idx}. {it['one_line_summary'][:20]}" if multi else "接着昨晚继续"
+        val = {
+            "kind": PERSONAL_MORNING_CONTINUITY_KIND,
+            "sub_action": "continue_yesterday",
+            "epoch_id": it["epoch_id"],
+            "work_id": it["epoch_id"],
+            "topic_summary": it["one_line_summary"],
+            "date_key": date_key,
+            "chat_id": chat_id,
+            "owner_open_id": owner_open_id,
+        }
+        btns.append(_callback_button(lbl, val, primary=(idx == 1)))
+    fresh_val = {
+        "kind": PERSONAL_MORNING_CONTINUITY_KIND,
+        "sub_action": "start_fresh_today",
+        "epoch_id": items[0]["epoch_id"],
+        "date_key": date_key,
+        "chat_id": chat_id,
+        "owner_open_id": owner_open_id,
+    }
+    btns.append(_callback_button("开启今天新话题", fresh_val, primary=False))
+    return btns
+
+
+def _format_morning_card_markdown(items: list[dict[str, Any]], greeting_lead: str) -> str:
+    clean_lead = sanitize_human_surface_text(greeting_lead)[:120]
+    summary_block = "；".join(it["one_line_summary"] for it in items)
+    lead_prefix = f"{clean_lead}\n\n" if clean_lead else ""
+    return f"{lead_prefix}昨晚聊到：{summary_block}\n\n<font color='grey'>点下方按钮即可找回对应话题续上，或直接开始今天的新安排</font>"
+
+
 def build_personal_morning_continuity_card(
     *,
     data_root: Path | str,
@@ -568,36 +619,19 @@ def build_personal_morning_continuity_card(
     owner_open_id: str = "ou_owner_01",
     chat_id: str = "",
     explicit_secret: str = "",
+    topics: Sequence[Mapping[str, Any]] | None = None,
+    greeting_lead: str = "",
 ) -> dict[str, Any]:
-    """Build single-owner 08:30 morning unfinished-topic continuity card."""
-    brief = sanitize_human_surface_text(topic_summary)[:160] or "昨晚还有一段讨论尚未收尾"
-    cont_val = {
-        "kind": PERSONAL_MORNING_CONTINUITY_KIND,
-        "sub_action": "continue_yesterday",
-        "epoch_id": epoch_id,
-        "topic_summary": brief,
-        "date_key": date_key,
-        "chat_id": chat_id,
-        "owner_open_id": owner_open_id,
-    }
-    fresh_val = {
-        "kind": PERSONAL_MORNING_CONTINUITY_KIND,
-        "sub_action": "start_fresh_today",
-        "epoch_id": epoch_id,
-        "date_key": date_key,
-        "chat_id": chat_id,
-        "owner_open_id": owner_open_id,
-    }
+    """Build single-owner 08:30 morning unfinished-topic continuity card (single or overnight Top-4)."""
+    items = _normalize_morning_card_topics(epoch_id, topic_summary, topics)
+    buttons = _build_morning_topic_buttons(items, date_key, chat_id, owner_open_id)
     card: dict[str, Any] = {
         "schema": "2.0",
         "header": {"template": "wathet", "title": {"tag": "plain_text", "content": "早安 · 昨晚还有个话题没聊完"}},
         "body": {
             "elements": [
-                {"tag": "markdown", "content": f"昨晚聊到：{brief}\n\n<font color='grey'>点下方按钮即可续上，或直接开始今天的新安排</font>"},
-                _button_column_row([
-                    _callback_button("接着昨晚继续", cont_val, primary=True),
-                    _callback_button("开启今天新话题", fresh_val, primary=False),
-                ]),
+                {"tag": "markdown", "content": _format_morning_card_markdown(items, greeting_lead)},
+                *[_button_column_row(buttons[i:i + 2]) for i in range(0, len(buttons), 2)],
             ]
         },
     }
@@ -934,21 +968,37 @@ def _handle_choice_card_callback(
     }
 
 
+def _sync_morning_epoch_pin_on_click(data_root: Path | str, sub: str, val: Mapping[str, Any]) -> None:
+    from xcsoa_runtime.personal_solo_steward_and_tools import clear_resumed_personal_epoch, pin_resumed_personal_epoch
+
+    if sub == "continue_yesterday":
+        pin_resumed_personal_epoch(
+            data_root,
+            epoch_id=str(val.get("epoch_id") or ""),
+            topic_summary=str(val.get("topic_summary") or ""),
+            chat_id=str(val.get("chat_id") or ""),
+        )
+        return
+    clear_resumed_personal_epoch(data_root)
+
+
 def _handle_morning_continuity_callback(
     data_root: Path | str,
     val: Mapping[str, Any],
     *,
     explicit_secret: str = "",
 ) -> dict[str, Any]:
-    _ = (data_root, explicit_secret)
+    _ = explicit_secret
     sub = str(val.get("sub_action") or "start_fresh_today").strip()
+    _sync_morning_epoch_pin_on_click(data_root, sub, val)
     if sub == "continue_yesterday":
+        topic_lbl = str(val.get("topic_summary") or "接着昨晚继续")[:36]
         return {
             "status": "MORNING_CONTINUE",
             "toast": {"type": "info", "content": "正在为你接上昨晚的话题"},
             "card_patch": build_greyed_out_patch_card(
                 original_title="早安 · 正在接上昨晚的话题",
-                chosen_label="接着昨晚继续",
+                chosen_label=topic_lbl,
                 now_ms=_now_ms(),
                 template="green",
             ),
@@ -956,6 +1006,7 @@ def _handle_morning_continuity_callback(
                 "kind": "morning_continue",
                 "epoch_id": str(val.get("epoch_id") or ""),
                 "topic_summary": str(val.get("topic_summary") or ""),
+                "source_message_id": str(val.get("open_message_id") or val.get("source_message_id") or ""),
                 "chat_id": str(val.get("chat_id") or ""),
                 "owner_open_id": str(val.get("owner_open_id") or "ou_owner_01"),
             },
@@ -1070,7 +1121,7 @@ def _is_morning_window_and_unpushed(root: Path, dt: datetime.datetime) -> tuple[
     date_key = dt.strftime("%Y-%m-%d")
     state_path = root / "R1" / "personal_morning_state.json"
     mins = dt.hour * 60 + dt.minute
-    if not ((8 * 60 + 30) <= mins <= (10 * 60 + 30)):
+    if not ((8 * 60 + 30) <= mins <= (11 * 60 + 30)):
         return False, date_key, state_path
     prev: dict[str, Any] = {}
     if state_path.is_file():
@@ -1106,6 +1157,27 @@ def _resolve_morning_recipient(runtime_ctx: Mapping[str, Any], root: Path, route
     return cid, oid, rec_id, rec_type
 
 
+def _resolve_dream_or_yesterday_topics(
+    root: Path,
+    runtime_ctx: Mapping[str, Any],
+    ledger: Any,
+    tz: datetime.timezone,
+    cur_ms: int,
+    dt: datetime.datetime,
+) -> tuple[str, str, list[dict[str, Any]], str]:
+    from xcsoa_runtime.personal_solo_steward_and_tools import run_personal_overnight_dream_consolidation
+
+    dream = run_personal_overnight_dream_consolidation(
+        root, ledger, tz=tz, now_ms=cur_ms, dream_llm_fn=runtime_ctx.get("dream_llm_fn"),
+    )
+    topics = list((dream or {}).get("topics") or ())
+    if topics:
+        t0 = topics[0]
+        return str(t0["epoch_id"]), str(t0["one_line_summary"]), topics, str((dream or {}).get("morning_greeting_lead") or "")
+    ep_id, summary = _find_yesterday_substantive_topic(ledger, dt)
+    return ep_id, summary, [], ""
+
+
 def maybe_dispatch_morning_continuity_card(
     runtime_ctx: Mapping[str, Any],
     ledger: Any,
@@ -1115,20 +1187,24 @@ def maybe_dispatch_morning_continuity_card(
     send_card_fn: Callable[[str, str, dict[str, Any]], bool] | None = None,
     route_loader: Callable[[Path | str], dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
-    """Dispatch single-owner 08:30-10:30 morning continuity card only if yesterday has >=2 substantive turns."""
+    """Dispatch single-owner 08:30-11:30 morning topic card backed by 02:00 overnight dreaming consolidation."""
     root = Path(str(runtime_ctx.get("data_root") or ".")).expanduser()
-    dt = datetime.datetime.fromtimestamp(_eff_ts_ms(now_ms) / 1000.0, tz=tz)
+    cur_ms = _eff_ts_ms(now_ms)
+    dt = datetime.datetime.fromtimestamp(cur_ms / 1000.0, tz=tz)
     should_run, date_key, state_path = _is_morning_window_and_unpushed(root, dt)
     if not should_run:
         return None
-    epoch_id, summary = _find_yesterday_substantive_topic(ledger, dt)
+    epoch_id, summary, topics, lead = _resolve_dream_or_yesterday_topics(root, runtime_ctx, ledger, tz, cur_ms, dt)
     if not epoch_id or not summary:
         return None
     cid, oid, rec_id, rec_type = _resolve_morning_recipient(runtime_ctx, root, route_loader)
-    card = build_personal_morning_continuity_card(data_root=root, epoch_id=epoch_id, topic_summary=summary, date_key=date_key, owner_open_id=oid, chat_id=cid)
-    _atomic_write_bytes_0600(state_path, (json.dumps({"last_sent_date": date_key, "epoch_id": epoch_id}, ensure_ascii=False) + "\n").encode("utf-8"), prefix=".xw_morning_")
+    card = build_personal_morning_continuity_card(
+        data_root=root, epoch_id=epoch_id, topic_summary=summary, date_key=date_key,
+        owner_open_id=oid, chat_id=cid, topics=topics or None, greeting_lead=lead,
+    )
+    _atomic_write_bytes_0600(state_path, (json.dumps({"last_sent_date": date_key, "epoch_id": epoch_id, "topic_count": max(1, len(topics))}, ensure_ascii=False) + "\n").encode("utf-8"), prefix=".xw_morning_")
     sent = bool(send_card_fn(rec_id, rec_type, card)) if callable(send_card_fn) else False
-    return {"sent": sent, "date_key": date_key, "epoch_id": epoch_id, "card": card}
+    return {"sent": sent, "date_key": date_key, "epoch_id": epoch_id, "topic_count": max(1, len(topics)), "card": card}
 
 
 def try_deliver_reaction_only(
@@ -1178,7 +1254,8 @@ def submit_card_callback_bg_work(
         if patch_card is not None:
             patch_runner(open_mid, patch_card)
         if followup is not None:
-            followup_runner(followup)
+            eff_f = {**followup, "source_message_id": str(followup.get("source_message_id") or open_mid)}
+            followup_runner(eff_f)
 
     executor.submit(_run)
 
@@ -1231,6 +1308,127 @@ def _fallback_resolve_embedding_config(**_kwargs: Any) -> _FallbackEmbeddingConf
     return _FallbackEmbeddingConfig()
 
 
+
+_TOOL_CALL_OPEN = "<tool_call>"
+_TOOL_CALL_CLOSE = "</tool_call>"
+_TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
+_CODE_FENCE_WRAP_RE = re.compile(r"^```(?:json|python)?\s*([\s\S]*?)\s*```$", re.IGNORECASE)
+_CLAUSE_SPLIT_RE = re.compile(r"(?<=[。！？\n}])")
+
+
+def _strip_json_fences_and_commas(raw: str) -> str:
+    txt = raw.strip()
+    m = _CODE_FENCE_WRAP_RE.match(txt)
+    unwrapped = m.group(1).strip() if m else txt
+    return _TRAILING_COMMA_RE.sub(r"\1", unwrapped)
+
+
+def repair_personal_tool_json_args(raw_arguments: Any) -> tuple[bool, dict[str, Any]]:
+    """Parse tool arguments with lenient trailing-comma / fence / Python-dict literal recovery."""
+    if raw_arguments is None or (isinstance(raw_arguments, str) and not raw_arguments.strip()):
+        return True, {}
+    if isinstance(raw_arguments, Mapping):
+        return True, dict(raw_arguments)
+    if not isinstance(raw_arguments, str):
+        return False, {}
+    cleaned = _strip_json_fences_and_commas(raw_arguments)
+    for candidate in (raw_arguments, cleaned, cleaned.replace("\n", " ")):
+        parsed = _try_json_loads_dict(candidate)
+        if parsed is not None:
+            return True, parsed
+    return _try_ast_literal_dict(cleaned)
+
+
+def _try_json_loads_dict(candidate: str) -> dict[str, Any] | None:
+    try:
+        loaded = json.loads(candidate)
+    except ValueError:
+        return None
+    return dict(loaded) if isinstance(loaded, Mapping) else None
+
+
+def _try_ast_literal_dict(candidate: str) -> tuple[bool, dict[str, Any]]:
+    import ast as _ast
+
+    if not (candidate.startswith("{") and candidate.endswith("}") and len(candidate) <= 8192):
+        return False, {}
+    try:
+        val = _ast.literal_eval(candidate)
+    except (ValueError, SyntaxError, MemoryError, RecursionError):
+        return False, {}
+    return (True, dict(val)) if isinstance(val, Mapping) else (False, {})
+
+
+def _to_openai_tool_call_entry(obj: Mapping[str, Any], seq: int) -> dict[str, Any] | None:
+    name = str(obj.get("name") or obj.get("tool") or "").strip()
+    if not name:
+        return None
+    raw_args = obj.get("arguments") if "arguments" in obj else obj.get("args", {})
+    arg_str = raw_args if isinstance(raw_args, str) else json.dumps(raw_args if isinstance(raw_args, Mapping) else {}, ensure_ascii=False)
+    return {"id": f"call_xml_{seq}", "type": "function", "function": {"name": name, "arguments": arg_str}}
+
+
+def _slice_single_xml_block(text: str, open_pos: int) -> tuple[str, int]:
+    body_start = open_pos + len(_TOOL_CALL_OPEN)
+    close_pos = text.find(_TOOL_CALL_CLOSE, body_start)
+    if close_pos < 0:
+        return text[body_start:].strip(), len(text)
+    return text[body_start:close_pos].strip(), close_pos + len(_TOOL_CALL_CLOSE)
+
+
+def _try_parse_xml_tool_payload(inner: str, seq: int) -> dict[str, Any] | None:
+    ok, parsed = repair_personal_tool_json_args(inner)
+    if not ok:
+        return None
+    return _to_openai_tool_call_entry(parsed, seq)
+
+
+def _extract_xml_tool_blocks(text: str) -> tuple[str, list[dict[str, Any]]]:
+    if _TOOL_CALL_OPEN not in text:
+        return text, []
+    calls: list[dict[str, Any]] = []
+    kept: list[str] = []
+    cursor = 0
+    while cursor < len(text):
+        start = text.find(_TOOL_CALL_OPEN, cursor)
+        if start < 0:
+            kept.append(text[cursor:])
+            break
+        kept.append(text[cursor:start])
+        inner, cursor = _slice_single_xml_block(text, start)
+        tc = _try_parse_xml_tool_payload(inner, len(calls) + 1)
+        if tc is not None:
+            calls.append(tc)
+    return "".join(kept).strip(), calls
+
+def recover_inline_tool_calls_from_content(text: str) -> tuple[str, list[dict[str, Any]]]:
+    """Recover `<tool_call>{...}</tool_call>` or trailing tool JSON emitted in assistant `content`."""
+    from xcsoa_runtime.model_provider.stream_phase_sanitizer import extract_string_safe_tail_json
+
+    rem, calls = _extract_xml_tool_blocks(str(text or ""))
+    rem2, tail_obj = extract_string_safe_tail_json(rem)
+    tail_tc = _to_openai_tool_call_entry(tail_obj, len(calls) + 1) if isinstance(tail_obj, Mapping) else None
+    if tail_tc is not None:
+        return rem2, [*calls, tail_tc]
+    return rem, calls
+
+
+def truncate_repeated_prose_clauses(text: str, *, min_chars: int = 20, max_repeats: int = 3) -> str:
+    """Truncate runaway >96-char paragraph/sentence repetition loops cleanly at sentence boundary."""
+    raw = str(text or "")
+    if len(raw) < min_chars * (max_repeats + 1):
+        return raw
+    counts: dict[str, int] = {}
+    out: list[str] = []
+    for seg in _CLAUSE_SPLIT_RE.split(raw):
+        norm = re.sub(r"\s+", " ", seg).strip()
+        if len(norm) >= min_chars:
+            counts[norm] = counts.get(norm, 0) + 1
+            if counts[norm] > max_repeats:
+                break
+        out.append(seg)
+    return "".join(out).strip()
+
 __all__ = [
     "_FallbackEmbeddingConfig",
     "_FallbackPersonalSoloAuthAdapter",
@@ -1268,5 +1466,8 @@ __all__ = [
     "strip_plain_text_markdown",
     "submit_card_callback_bg_work",
     "try_deliver_reaction_only",
+    "recover_inline_tool_calls_from_content",
+    "repair_personal_tool_json_args",
+    "truncate_repeated_prose_clauses",
     "undo_personal_memory_entry",
 ]

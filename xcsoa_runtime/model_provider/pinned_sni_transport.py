@@ -20,6 +20,7 @@ import http.client
 import ipaddress
 import socket
 import ssl
+import time
 from typing import Callable, Mapping, Sequence
 from urllib.parse import urljoin, urlparse
 
@@ -201,6 +202,39 @@ def _send_single_ip_hop(
         conn.close()
 
 
+def _compute_remaining_hop_timeout(deadline: float, per_ip_cap: float) -> float:
+    rem = deadline - time.monotonic()
+    if rem <= 0.05:
+        raise TimeoutError("PINNED_FAILOVER_DEADLINE_EXCEEDED")
+    return min(per_ip_cap, rem)
+
+
+def _try_failover_ip_within_deadline(
+    ips: Sequence[str],
+    host: str,
+    port: int,
+    scheme: str,
+    path: str,
+    method: str,
+    headers: Mapping[str, str],
+    body: bytes | None,
+    timeout_s: float,
+    max_bytes: int,
+    context: ssl.SSLContext | None,
+) -> tuple[PinnedHttpResponse | None, OSError | None]:
+    total_budget = max(0.25, float(timeout_s))
+    per_ip_cap = max(0.25, total_budget / max(1, min(len(ips), 2)))
+    deadline = time.monotonic() + total_budget
+    last_err: OSError | None = None
+    for ip in ips:
+        try:
+            hop_to = _compute_remaining_hop_timeout(deadline, per_ip_cap)
+            return _send_single_ip_hop(ip, host, port, scheme, path, method, headers, body, hop_to, max_bytes, context), None
+        except (OSError, TimeoutError) as exc:
+            last_err = exc
+    return None, last_err
+
+
 def _attempt_failover_ips(
     ips: Sequence[str],
     host: str,
@@ -214,15 +248,10 @@ def _attempt_failover_ips(
     max_bytes: int,
     context: ssl.SSLContext | None,
 ) -> PinnedHttpResponse:
-    last_err: OSError | None = None
-    for ip in ips:
-        try:
-            return _send_single_ip_hop(ip, host, port, scheme, path, method, headers, body, timeout_s, max_bytes, context)
-        except (OSError, TimeoutError) as exc:
-            last_err = exc
-    if last_err is not None:
-        raise last_err
-    raise PinnedTransportError("NO_REACHABLE_PINNED_IP")
+    resp, last_err = _try_failover_ip_within_deadline(ips, host, port, scheme, path, method, headers, body, timeout_s, max_bytes, context)
+    if resp is not None:
+        return resp
+    raise (last_err or PinnedTransportError("NO_REACHABLE_PINNED_IP"))
 
 
 def _parse_hop_url(url: str) -> tuple[str, str, int, str]:

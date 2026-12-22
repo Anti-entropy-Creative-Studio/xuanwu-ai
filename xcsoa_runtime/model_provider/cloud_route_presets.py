@@ -384,6 +384,17 @@ def _attach_optional_chat_fields(
         payload["enable_thinking"] = bool(enable_thinking)
 
 
+def _apply_dashscope_native_search_flag(
+    payload: dict[str, Any],
+    endpoint_url: str,
+    enable_search: bool | None,
+) -> None:
+    if not enable_search:
+        return
+    if "dashscope.aliyuncs.com" in str(endpoint_url or "").lower():
+        payload["enable_search"] = True
+
+
 def build_dashscope_chat_request(
     route: ResolvedModelRoute,
     messages: Sequence[Mapping[str, Any]],
@@ -395,6 +406,7 @@ def build_dashscope_chat_request(
     api_key: str = "",
     enable_thinking: bool | None = None,
     tool_choice: str | None = None,
+    enable_search: bool | None = None,
 ) -> dict[str, Any]:
     """Build an OpenAI-compatible request without mutating Slot-0 `messages[0]` or `tools`."""
     payload: dict[str, Any] = {
@@ -405,6 +417,7 @@ def build_dashscope_chat_request(
         "stream": bool(stream),
     }
     _attach_optional_chat_fields(payload, tools=tools, enable_thinking=enable_thinking, tool_choice=tool_choice)
+    _apply_dashscope_native_search_flag(payload, route.endpoint_url, enable_search)
     headers = {"Content-Type": "application/json", "User-Agent": "xuanwu-model-router/1.0.44.1"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"

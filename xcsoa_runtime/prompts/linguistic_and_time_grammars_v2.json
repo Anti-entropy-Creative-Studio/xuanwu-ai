@@ -95,6 +95,16 @@
       "答非所问"
     ],
     "explicit_topic_reset_regex": "(?:开启新话题|开始新话题|换个新话题|另起一个话题|\\bnew\\s+topic\\b)",
+    "ping_and_latency_probe_utterances": [
+      "测试秒回",
+      "秒回测试",
+      "测试一下",
+      "测一下",
+      "测试",
+      "ping",
+      "pong",
+      "test"
+    ],
     "cross_day_continuation_cues_regex": "^(?:那|就|把|关于)?(?:这个|那个|这事|那事|上面那个|前面那个|上次那个|昨天那个|之前那个)?(?:怎么说|怎么样了|继续|接着聊|接着弄|进度呢|搞一下|弄一下|处理一下|看下|看看|来一下|在吗|在不在|早|早安|嗨|hello|hi)[。！!~～?？\\s]*$",
     "habit_cadence_decline_regex": "(?:不用了|先不用|今天不弄|暂不需要|算了|别提了|先别|跳过|暂时不用|改天再说|不用提|\\bno\\s+thanks\\b|\\bskip\\s+it\\b)"
   },
@@ -227,6 +237,48 @@
       "加日程",
       "加到日历",
       "拉个日程"
+    ],
+    "l3_meta_scope_stopwords": [
+      "l3",
+      "玄武",
+      "飞书",
+      "日历",
+      "日程",
+      "提醒",
+      "待办",
+      "所有",
+      "全部",
+      "之前",
+      "以前",
+      "确认",
+      "已确认",
+      "的"
+    ],
+    "l3_schedule_query_cues": [
+      "有什么日程",
+      "有哪些日程",
+      "之前有什么日程",
+      "以前的日程",
+      "日程安排",
+      "什么提醒",
+      "有哪些提醒",
+      "日历里有什么",
+      "查一下日程"
+    ],
+    "explicit_history_or_global_cues": [
+      "全群",
+      "整个群",
+      "所有话题",
+      "全群总结",
+      "之前",
+      "上次",
+      "历史",
+      "刚才",
+      "前面",
+      "回顾",
+      "日程",
+      "待办",
+      "提醒"
     ]
   },
   "archive_search_grammar": {
@@ -443,13 +495,15 @@
   "l1_shard_grammar": {
     "deictic_regex": "刚才|刚刚|上一|这个|那个|这份|那份|这张|那张|\\b(?:that|previous|last)\\b",
     "image_media_regex": "图片|照片|张图|\\b(?:image|photo|picture)\\b",
-    "file_media_regex": "文件|附件|\\b(?:file|attachment)\\b"
+    "file_media_regex": "文件|附件|\\b(?:file|attachment)\\b",
+    "whole_group_cross_topic_cues_regex": "(?:全群|整个群|群里所有话题|群内所有话题|各个话题|所有话题|今天群里聊了什么|群里今天聊了什么|群里都聊了什么|全群汇总|全群总结)",
+    "file_finder_noise_cues_regex": "(?:帮我|请帮我|麻烦|找一下|找找|查一下|搜索|之前发的|以前发的|上次发的|前几天发的|过往的|历史|那个|那份|这份|文件|附件|文档|聊天记录|记录|在哪里|在哪|内容)"
   },
   "public_web_security_grammar": {
     "manual_toggle_or_forbidden_regex": "(?:打开|开启|关闭|启用|强制)(?:一下)?(?:联网|公网|搜索)(?:开关|模式|功能)?|(?:enable|disable|turn\\s+on|toggle)\\s+(?:web|internet)\\s*(?:search|mode|switch)?|(?:爬一下|抓一下|爬取|抓取).{0,16}(?:知乎|小红书|油管|youtube|谷歌|google|公众号|b站|bilibili|reddit|twitter|内网|127\\.0\\.0\\.1)",
     "greeting_or_chitchat_regex": "^(?:你好|您好|早上好|早安|晚安|嗨|hi|hello|hey|谢谢|多谢|在吗|收到|好的|ok|辛苦了)[!！。.~～\\s]*$",
     "studio_private_anchor_regex": "(?:刚才群里|群里(?:谁|发|说|讨论)|上次发的|历史附件|内部(?:周报|排期|工单|看板|文档|花名册|档案|讨论|会议|项目|设定)|周报|排期|日程|定时提醒|提醒我|三天菜单|工作室(?:看板|进度|任务|成员|规范)|辅导课|学员|批改|重发.*文件|归档草案|小[张王李赵陈林周吴]|逆熵(?:工作室)?|玄武|小乌龟|\\bXCSOA\\b|\\bTessera\\b|\\boMLX\\b|\\bR0[1-9]\\b|\\bR10\\b|\\bL[1-5]\\b|课后作业|这道题|帮我写一段|重构这段代码)",
-    "quick_commons_regex": "(?:\\brfc[\\s-]?\\d{3,5}\\b|\\b(?:pypi|npm|crates\\.io|cargo|proxy\\.golang\\.org|pip\\s+install)\\b|\\b(?:mdn|developer\\.mozilla\\.org|docs\\.python\\.org|doc\\.rust-lang\\.org|archwiki|wikipedia)\\b|\\b(?:docs\\.unity3d\\.com|docs\\.blender\\.org|docs\\.godotengine\\.org|huggingface\\.co|pytorch\\.org|docs\\.pytorch\\.org|developer\\.apple\\.com|learn\\.microsoft\\.com|sqlite\\.org|cmake\\.org|pkg\\.go\\.dev|docs\\.rs)\\b|\\b(?:stackoverflow|hacker\\s*news|hn\\s*algolia|github\\s+readme|llms\\.txt)\\b|(?:最新版本|最新\\s*version|latest\\s+version|发布日期|依赖版本)|(?:维基百科|官方(?:文档|标准|API|规范)|报错原文)|\\b(?:asyncio\\.taskgroup|json\\s+pointer|http/[23]|fetch\\s+api|web\\s+api)\\b)",
+    "quick_commons_regex": "(?:\\brfc[\\s-]?\\d{3,5}\\b|\\b(?:pypi|npm|crates\\.io|cargo|proxy\\.golang\\.org|pip\\s+install)\\b|\\b(?:mdn|developer\\.mozilla\\.org|docs\\.python\\.org|doc\\.rust-lang\\.org|archwiki|wikipedia)\\b|\\b(?:docs\\.unity3d\\.com|docs\\.blender\\.org|docs\\.godotengine\\.org|huggingface\\.co|pytorch\\.org|docs\\.pytorch\\.org|developer\\.apple\\.com|learn\\.microsoft\\.com|sqlite\\.org|cmake\\.org|pkg\\.go\\.dev|docs\\.rs)\\b|\\b(?:stackoverflow|hacker\\s*news|hn\\s*algolia|github\\s+readme|llms\\.txt)\\b|(?:最新版本|最新\\s*version|latest\\s+version|发布日期|依赖版本)|(?:维基百科|官方(?:文档|标准|API|规范)|报错原文)|\\b(?:asyncio\\.taskgroup|json\\s+pointer|http/[23]|fetch\\s+api|web\\s+api)\\b|(?:报名时间|截止时间|考试时间|大英赛|全国大学生英语竞赛|官网通知|官方公告|今日热搜|热搜|今日头条|前沿情报|热点资讯|开源热榜|最新动态|实时动态|今日新闻))",
     "deep_research_complexity_regex": "(?:对比|比较|选型|权衡|深度调研|深研|调研报告|架构演进|多方案|跨论文|前沿|综述|系统梳理|优缺点对比|论文.{0,24}(?:核心|复杂度|结论|推导|原理|对比|综述)|\\b(?:arxiv.{0,16}openalex|openalex.{0,16}arxiv)\\b|\\b(?:compare|comparison|trade-?offs?|benchmark|survey|literature\\s+review|architecture\\s+evaluation|state\\s+of\\s+the\\s+art)\\b)",
     "external_tech_or_paper_regex": "(?:\\b(?:arxiv|openalex|paper|papers|llm|moe|kv\\s*cache|lightpanda|webkit|playwright|trafilatura|sqlite|postgres|raft|wasm|rust|python|typescript|kubernetes|docker|transformer|attention|embedding|rag|bm25|unity|blender|godot|pytorch|huggingface|metal|cmake|golang)\\b|(?:论文|预印本|开源框架|学术|协议标准|浏览器内核|向量检索|大模型推理|量化))",
     "external_freshness_or_authority_regex": "(?:最新|版本|发布|官方文档|标准|规范|论文|出处|谁提出|兼容性|报错原文|查一下|搜一下|\\b(?:changelog|release|benchmark|cve|latest|version|official\\s+docs?|spec|specification|breaking\\s+change|compatibility|release\\s+notes?)\\b)",
@@ -513,12 +567,153 @@
     "transient_query_constraint_regex": "(?:^(?:预算|改成|换成|降到|升到|调到|控制在)|预算.{0,12}(?:以内|左右|上下|以下)|^(?:主要|顺便).{0,16}给[一二两三四五\\d]+个(?:型号|方案|选项|推荐))"
   },
   "schedule_cancel_clear_grammar": {
-    "cancel_action_regex": "(?:清除|清理|取消|关闭|删掉|删除|撤销|停掉|作废|清掉|去掉|移除|不再提醒|停止提醒|不要再提醒|撤掉)",
+    "cancel_action_regex": "(?:清除|清理|取消|关闭|关掉|删掉|删除|撤销|停掉|作废|清掉|去掉|移除|不再提醒|停止提醒|不要再提醒|撤掉)",
     "schedule_target_regex": "(?:日程|提醒|排期|待办|督办|闹钟|之前安排|飞书日程|飞书提醒|履约|定时|课程安排|提醒事项)",
+    "anaphoric_clear_command_regex": "(?:把|将)(?:这些|它们|上面|刚才|全部|所有).{0,12}(?:清除|清理|清掉|取消|关闭|关掉|删掉|删除|撤掉|停掉)|(?:全部|全都|统统|一并)(?:清除|清理|清掉|取消|关闭|关掉|删掉|删除|撤掉|停掉)",
+    "past_closed_status_report_regex": "^(?!.*(?:帮我|请|你把|再把|继续|重新|麻烦|替我|给我|帮忙|拜托))(?:.{0,48}(?:已经|早已|都已|均已|已|刚刚|刚才我)|(?:我|我们|本人)?(?:昨[天晚]|前天|上周|此前|早就)(?=.{0,25}了)|(?:我|我们|本人)(?=.{0,24}(?:关闭|关掉|取消|清除|清理|删掉|删除|处理|弄好|撤销|停掉)了)).{0,24}(?:关闭|关掉|取消|清除|清理|删掉|删除|处理|弄好|撤销|停掉)了?.{0,18}$",
+    "non_command_regex": "(?:不要(?!再提醒)|别(?!的)|不想|不能|不用|无需|禁止|不许|不必|没有|并未|还没|没(?:有)?(?:让|叫|请|要|说|要求)|不(?:同意|赞成|批准|希望)|不曾|并没|不准备|不打算|没想|(?<!可以吗)(?<!好吗)(?<!行吗)[?？]|[“「『‘\\\"'](?:请|把|将|麻烦|帮我|取消|清除|清理|停掉|关闭)|例如|比如|假如|如果|能否恢复|取消了提醒|提醒取消了)",
+    "information_request_regex": "(?:怎样|为何|啥意思|什么意思|含义|解释|能否告诉|想知道|请问|有没有|可不可以|哪些|是否|为什么|怎么|如何|查(?:一下|看|询|查).{0,16}(?:已|被|了)|(?:取消|关闭|关掉|删除|清除)(?:了|过).{0,16}(?:吗|么|没)[？?。]?$)",
+    "indirect_report_regex": "(?:收到|收到了|接到|看到|看见|听说|听到|发现|提到|转述|讨论|建议|通知说|(?:他|她|有人|同事|朋友|老师)们?(?:问|说|提出|要求|想|希望)|的(?:通知|消息|邮件|记录|提示)|被(?:取消|关闭|清除|删除|撤销|停掉|关掉))",
+    "cancel_template_regex": "(?:正在检索待清除|点击下方卡片确认|批量清除飞书提醒与日程确认|已检索到待清除)",
     "cancel_actions": [
       "CANCEL_TASK",
       "CLEAR_OBLIGATIONS",
       "CANCEL_OBLIGATIONS"
+    ],
+    "CANCEL_FRAME_PRECEDENCE_TABLE": [
+      [
+        "AFFECTIVE_CHITCHAT",
+        "reported"
+      ],
+      [
+        "PAST_CLOSED_REPORT",
+        "past_closed_status_report_regex"
+      ],
+      [
+        "AFFECTIVE_CHITCHAT",
+        "non_command_regex"
+      ],
+      [
+        "CREATE_REMINDER_ANCHOR",
+        "create_anchor_regex"
+      ],
+      [
+        "SCOPED_TARGET_CANCEL",
+        "limited_action_regex"
+      ],
+      [
+        "BATCH_CLEAR_ANCHOR",
+        "explicit_batch_regex"
+      ],
+      [
+        "SCOPED_TARGET_CANCEL",
+        "scoped_action_regex"
+      ],
+      [
+        "AFFECTIVE_CHITCHAT",
+        "fallback"
+      ]
+    ],
+    "create_anchor_regex": "^(?:(?!取消|清除|关闭|删掉|撤销|关掉).){0,32}(?:提醒(?=取消|关闭)|提醒(?:我|他|她|自己|一下)|(?:加|设|建|做|创建|安排).{0,8}(?:提醒|日程)|记得提醒)",
+    "limited_action_regex": "(?:取消|清除|关闭|关掉|删掉|删除|撤销|停掉).{0,20}(?:别的|其他|那条|这个|这条|那一个|这一个|下午|上午|晚上|\\d+点)|(?:别的|那条|这条|其他).{0,15}(?:取消|清除|关闭|删除)",
+    "explicit_batch_regex": "^(?:你|请|麻烦|帮我|替我|帮忙|把|将|给我|一下|再|现在|先|我的|我|之前的|所有的?|全部的?|全都|一切|全部|统统|一并|全|都|这些|它们|上面|刚才|日程|提醒事项|提醒|待办|排期|闹钟|飞书|与|和|及|、|的|\\s)*(?:取消|清除|清理|清空|全清|关闭|关掉|删掉|删除|撤销|停掉|清掉|去掉|移除|撤掉)(?:我|的|所有|全部|全都|一切|这些|它们|之前|飞书|日程|提醒事项|提醒|待办|排期|闹钟|与|和|及|、|了|吧|一下|掉|干净|[！!。\\s])*$",
+    "scoped_action_regex": "(?:取消|清除|清理|清空|关闭|关掉|删掉|删除|撤销|停掉|清掉|去掉|移除|撤掉|不要再提醒|不再提醒|停止提醒)",
+    "batch_object_regex": "全清|全部|所有|全都|一切|统统|一并|这些|它们|都|全",
+    "quote_regex": "[「『“‘\"'].*?[」』”’\"']",
+    "split_frame_regex": "[，,；;。\\n]+",
+    "time_target_regex": "(?:下午|上午|晚上|早上|中午)?(?:[零一二三四五六七八九十两\\d]+点(?:半|[零一二三四五六七八九十两\\d]+分)?|\\d{1,2}:\\d{2})",
+    "scoped_target_regex": "(?:别的|其他|这些|它们|上面|刚才|那条|这条|这个|那个)",
+    "reported_regex": "(?:并非|不[要能可]?再?让|不是要|没说|别再|不准|不要把|别把|请勿|说过|原话|转告|引用|是不是|^(?:我)?(?:取消|清除|关闭)了[。！!]?$)",
+    "report_lead_regex": "(?:建议|提议|转述|通知说|说过|原话|(?:他|她|有人|同事)们?(?:说|要求|希望))[:：]?$",
+    "disagreement_regex": "^(?:但|可是|不过)?(?:我|我们)?(?:不(?:同意|赞成|允许|批准|要|接受)|反对|拒绝|算了)",
+    "polite_question_regex": "^(?:请|麻烦|帮我|替我|你把|能否帮我|可以帮我).+?[?？]$",
+    "question_tail_regex": "(?:可以吗|好吗|行吗|吧)?[?？]$",
+    "quoted_command_regex": "(?:取消|关掉|清除|删掉|关闭|清空|撤销|移除|删除|清掉)"
+  },
+  "steward_and_intel_grammar": {
+    "hot_intel_query_cues": [
+      "热搜",
+      "今日热搜",
+      "前沿情报",
+      "今日情报",
+      "热点资讯",
+      "开源热榜",
+      "最新动态",
+      "AIHOT"
+    ],
+    "meal_habit_query_cues": [
+      "推荐午餐",
+      "推荐晚餐",
+      "中午吃什么",
+      "晚上吃什么",
+      "今天吃什么",
+      "三天菜单",
+      "饭点推荐"
+    ],
+    "topic_purpose_intel_cues": [
+      "情报",
+      "AIHOT",
+      "aihot",
+      "热点",
+      "资讯"
+    ],
+    "topic_purpose_diet_cues": [
+      "饮食",
+      "餐",
+      "健康饮食"
+    ],
+    "realtime_web_query_cues": [
+      "报名时间",
+      "截止时间",
+      "考试时间",
+      "大英赛",
+      "官网",
+      "官方通知",
+      "公告",
+      "热搜",
+      "头条",
+      "前沿情报",
+      "热点",
+      "最新消息",
+      "最新动态",
+      "实时",
+      "今日新闻",
+      "今天有什么",
+      "比赛时间",
+      "赛程",
+      "放假安排",
+      "分数线",
+      "查一下",
+      "查询一下",
+      "搜索一下",
+      "搜一下"
+    ],
+    "recipe_and_menu_query_cues": [
+      "食谱",
+      "菜谱",
+      "怎么做",
+      "做法",
+      "食材",
+      "配料",
+      "火候",
+      "推荐午餐",
+      "推荐晚餐",
+      "中午吃什么",
+      "晚上吃什么",
+      "今天吃什么",
+      "三天菜单",
+      "饭点推荐",
+      "吃点什么"
+    ],
+    "topic_resume_query_cues": [
+      "接着昨晚",
+      "接着昨天",
+      "昨晚聊",
+      "昨天聊",
+      "上次那个话题",
+      "继续刚才的话题",
+      "接着上次",
+      "找回刚才的话题"
     ]
   }
 }

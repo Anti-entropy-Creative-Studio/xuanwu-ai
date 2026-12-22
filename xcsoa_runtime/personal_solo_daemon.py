@@ -67,8 +67,7 @@ from xcsoa_runtime.personal_solo_attachments import (
     MAX_EXTRACTED_ATTACHMENT_CHARS, _download_feishu_resource_bytes, _extract_file_attachment_text,
     _extract_image_attachment_summary, _extract_personal_attachment_summary, _extract_post_rich_text,
     _fetch_feishu_message_resource_if_configured, _parse_inbound_content,
-    _resolve_sandboxed_attachment_bytes, extract_sanitized_image_from_inbound,
-    format_user_turn_content_for_slot,
+    _resolve_sandboxed_attachment_bytes, bind_recent_attachment_if_followup, build_missing_attachment_clarification, extract_sanitized_image_from_inbound, format_user_turn_content_for_slot, get_chat_turn_serial_lock, remember_recent_chat_attachment,
 )
 from xcsoa_runtime.personal_solo_cards_v105 import (
     _FallbackEmbeddingConfig, _FallbackPersonalSoloAuthAdapter, _FallbackPlatformPaths,
@@ -76,8 +75,7 @@ from xcsoa_runtime.personal_solo_cards_v105 import (
     build_sdk_card_action_response, build_turtle_fault_retry_card, build_turtle_final_card,
     dispatch_due_personal_reminders_saga, extract_sdk_card_action_payload,
     format_cn_local_clock_anchor, is_status_card_sealed, maybe_dispatch_morning_continuity_card,
-    prepend_quoted_parent_context, seal_status_card, select_turtle_terminal_card,
-    strip_plain_text_markdown, submit_card_callback_bg_work, try_deliver_reaction_only,
+    prepend_quoted_parent_context, recover_inline_tool_calls_from_content, seal_status_card, select_turtle_terminal_card, strip_plain_text_markdown, submit_card_callback_bg_work, truncate_repeated_prose_clauses, try_deliver_reaction_only,
 )
 
 PERSONAL_SYSTEM_PREFIX = (
@@ -160,6 +158,7 @@ from xcsoa_runtime.retrieval_core.unified_hybrid_orchestrator import UnifiedHybr
 from xcsoa_runtime.steward.proactive_coalescing_basket import BASKET_STATE_FILENAME, L4WeeklyChildSignalBridge, ProactiveCoalescingBasket
 from xcsoa_runtime.steward.proactive_steward_fsm import ProactiveContextualSynthesisFSM, ProactiveTriggerMux, build_default_personal_steward_read_ports
 from xcsoa_runtime.tessera.hinge_lossless_guard import build_verbatim_literal_footer
+from xcsoa_runtime.personal_solo_steward_and_tools import (     annotate_tool_msg_with_eviction_state, build_foreground_steward_and_cadence_clues,     evaluate_personal_tool_retry_or_eviction, filter_personal_tools_for_step, fold_older_personal_tool_observations,     maybe_dispatch_personal_morning_greeting, maybe_run_scheduled_personal_overnight_dream,     resolve_pinned_or_recalled_personal_epoch, run_personal_steward_idle_impulse_tick,     should_enable_dashscope_native_search, should_retry_empty_think_starvation, )
 from xcsoa_runtime.tessera.loop_safety_coordinator import LoopSafetyCoordinator
 
 WAL_PASSIVE_CHECKPOINT_INTERVAL = 50
@@ -310,35 +309,23 @@ class PersonalSoloLedgerStore:
             conn.commit()
             conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
 
-    def _resolve_epoch_id(self, conn: sqlite3.Connection, chat_id: str, now_ms: int) -> str:
-        row = conn.execute(
-            "SELECT epoch_id, created_at_ms FROM messages WHERE chat_id=? ORDER BY created_at_ms DESC LIMIT 1",
-            (chat_id,),
-        ).fetchone()
-        if not row:
-            return f"EP-{now_ms}"
+    def _resolve_epoch_id(self, conn: sqlite3.Connection, chat_id: str, now_ms: int, user_text: str = "") -> str:
+        pinned = resolve_pinned_or_recalled_personal_epoch(self.data_root, chat_id, now_ms, user_text=user_text)
+        row = conn.execute("SELECT epoch_id, created_at_ms FROM messages WHERE chat_id=? ORDER BY created_at_ms DESC LIMIT 1", (chat_id,)).fetchone()
+        if pinned or not row:
+            return pinned or f"EP-{now_ms}"
         last_epoch, last_ts = str(row[0]), int(row[1])
-        first_row = conn.execute(
-            "SELECT MIN(created_at_ms) FROM messages WHERE chat_id=? AND epoch_id=?",
-            (chat_id, last_epoch),
-        ).fetchone()
-        first_ts = int(first_row[0]) if first_row and first_row[0] else last_ts
+        first_row = conn.execute("SELECT MIN(created_at_ms) FROM messages WHERE chat_id=? AND epoch_id=?", (chat_id, last_epoch)).fetchone()
+        first_ts = int(first_row[0]) if (first_row and first_row[0]) else last_ts
         expired = (now_ms - last_ts > EPOCH_IDLE_CLOSE_MS) or (now_ms - first_ts > EPOCH_MAX_SPAN_MS)
         return f"EP-{now_ms}" if expired else last_epoch
 
     def record_user_message(
-        self,
-        *,
-        message_id: str,
-        chat_id: str,
-        sender_id: str,
-        content: str,
-        msg_type: str = "text",
-        now_ms: int | None = None,
+        self, *, message_id: str, chat_id: str, sender_id: str, content: str, msg_type: str = "text", now_ms: int | None = None,
     ) -> tuple[bool, str]:
         ts = _now_ms() if now_ms is None else int(now_ms)
         with self._lock, self._connect(self.ledger_path) as conn:
-            epoch_id = self._resolve_epoch_id(conn, chat_id, ts)
+            epoch_id = self._resolve_epoch_id(conn, chat_id, ts, user_text=content)
             cur = conn.execute(
                 "INSERT OR IGNORE INTO messages "
                 "(message_id, chat_id, sender_id, role, content, msg_type, created_at_ms, epoch_id) "
@@ -587,8 +574,9 @@ class PersonalSoloLedgerStore:
         route_reason: str = "",
         fallback_from: str = "",
         reasoning_content: str = "",
+        now_ms: int = 0,
     ) -> dict[str, Any]:
-        ts = _now_ms()
+        ts = int(now_ms or _now_ms())
         u = dict(usage or {})
         prompt_tok = int(u.get("prompt_tokens") or 0)
         comp_tok = int(u.get("completion_tokens") or 0)
@@ -778,9 +766,11 @@ def build_slot_chat_request(
     include_tools: bool = True,
     tool_choice: str | None = None,
     image_meta: Mapping[str, Any] | None = None,
+    evicted_tools: frozenset[str] | set[str] | None = None,
+    enable_search: bool | None = None,
 ) -> dict[str, Any]:
-    """Build OpenAI-compatible chat request for FAST or DEEP slot with 0-byte prefix & tools drift."""
-    role_key = {True: "DEEP", False: "FAST"}[str(role or "").upper() == "DEEP"]
+    """Build OpenAI-compatible chat request for FAST or DEEP slot with 0-byte step-0 prefix & tools drift."""
+    role_key = "DEEP" if str(role or "").upper() == "DEEP" else "FAST"
     slot = dict(runtime_ctx["dual_slots"][role_key])
     route = _build_slot_model_route(runtime_ctx, slot)
     cfg = runtime_ctx.get("config") if isinstance(runtime_ctx.get("config"), Mapping) else None
@@ -788,14 +778,11 @@ def build_slot_chat_request(
         system_prefix, user_text, history, recalled_clues, extra_messages,
         cfg=cfg, image_meta=image_meta, model_name=str(slot.get("model") or ""),
     )
-    tools_payload = list(PERSONAL_STATIC_TOOLS) if include_tools else None
+    tools_payload = filter_personal_tools_for_step(PERSONAL_STATIC_TOOLS, include_tools=include_tools, evicted_tools=evicted_tools)
+    eff_search = should_enable_dashscope_native_search(user_text) if enable_search is None else bool(enable_search)
     return build_dashscope_chat_request(
-        route,
-        messages,
-        tools=tools_payload,
-        api_key=str(runtime_ctx.get("model_api_key") or ""),
-        enable_thinking=slot.get("enable_thinking"),
-        tool_choice=tool_choice,
+        route, messages, tools=tools_payload, api_key=str(runtime_ctx.get("model_api_key") or ""),
+        enable_thinking=slot.get("enable_thinking"), tool_choice=tool_choice, enable_search=eff_search,
     )
 
 
@@ -808,6 +795,8 @@ def _extract_reply_and_reasoning(resp_body: Mapping[str, Any]) -> tuple[str, str
     reasoning = str((msg or {}).get("reasoning_content") or "").strip()
     raw_calls = (msg or {}).get("tool_calls")
     calls = [dict(c) for c in raw_calls if isinstance(c, Mapping)] if isinstance(raw_calls, list) else []
+    if not calls and text:
+        text, calls = recover_inline_tool_calls_from_content(text)
     return (text or "模型返回空内容，请检查模型配置。"), reasoning, calls
 
 
@@ -937,9 +926,11 @@ def _post_slot_with_fallback(
     post_fn: Callable[..., tuple[int, dict[str, Any]]],
     tool_choice: str | None = None,
     image_meta: Mapping[str, Any] | None = None,
+    evicted_tools: set[str] | None = None,
+    enable_search: bool | None = None,
 ) -> tuple[str, str, int, dict[str, Any]]:
     req_spec = build_slot_chat_request(
-        runtime_ctx, role=role, user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_messages, tool_choice=tool_choice, image_meta=image_meta,
+        runtime_ctx, role=role, user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_messages, tool_choice=tool_choice, image_meta=image_meta, evicted_tools=evicted_tools, enable_search=enable_search,
     )
     if role == "FAST":
         st, bd = _post_fast_with_single_retry(req_spec, post_fn)
@@ -955,7 +946,7 @@ def _post_slot_with_fallback(
     except _HTTP_IO_ERRORS:
         pass
     fb = build_slot_chat_request(
-        runtime_ctx, role="FAST", user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_messages, tool_choice=tool_choice, image_meta=image_meta,
+        runtime_ctx, role="FAST", user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_messages, tool_choice=tool_choice, image_meta=image_meta, evicted_tools=evicted_tools, enable_search=enable_search,
     )
     fb_status, fb_body = post_fn(fb["url"], fb["payload"], headers=fb["headers"], timeout_s=45.0)
     return "FAST", "DEEP", fb_status, fb_body
@@ -982,7 +973,23 @@ def _execute_one_guarded_tool_call(
         on_tool_step(len(completed_tools) + 1, tname, completed_tools)
     tool_out = execute_personal_tool_call(tname, raw_args, runtime_ctx)
     completed_tools.append(tname)
-    return False, {"role": "tool", "tool_call_id": str(call.get("id") or f"call_{step}"), "content": json.dumps(tool_out, ensure_ascii=False)}
+    return False, {"role": "tool", "tool_call_id": str(call.get("id") or f"call_{step}"), "content": json.dumps(tool_out, ensure_ascii=False), "_tool_name": tname, "_tool_out": tool_out}
+
+
+def _recover_if_think_starved(
+    runtime_ctx: Mapping[str, Any], role: str, user_text: str, history: list[dict[str, str]], clues: list[str],
+    extra_msgs: list[dict[str, Any]], post_fn: Callable[..., tuple[int, dict[str, Any]]], image_meta: Mapping[str, Any] | None,
+    evicted_tools: set[str] | None, enable_search: bool, reply_text: str, reasoning: str, calls: list[dict[str, Any]],
+) -> tuple[str, str, list[dict[str, Any]]]:
+    if not should_retry_empty_think_starvation(reply_text, reasoning, calls):
+        return reply_text, reasoning, calls
+    _, _, _, retry_body = _post_slot_with_fallback(
+        runtime_ctx, role=role, user_text=f"{user_text}\n\n[请直接给出简明最终结论，勿输出空正文]", history=history,
+        recalled_clues=clues, extra_messages=fold_older_personal_tool_observations(extra_msgs), post_fn=post_fn,
+        tool_choice="none", image_meta=image_meta, evicted_tools=evicted_tools, enable_search=enable_search,
+    )
+    r_txt, r_reas, _ = _extract_reply_and_reasoning(retry_body)
+    return r_txt, (r_reas or reasoning), []
 
 
 def _run_model_tool_loop(
@@ -996,30 +1003,31 @@ def _run_model_tool_loop(
     on_tool_step: Callable[[int, str, list[str]], None] | None = None,
     image_meta: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    extra_msgs: list[dict[str, Any]] = []
-    completed_tools: list[str] = []
-    loop_guard = LoopSafetyCoordinator(hard_threshold=3)
-    eff_role, fb_from = initial_role, ""
-    reply_text, reasoning = "", ""
-    usage: dict[str, Any] = {}
-    hard_tripped = False
+    extra_msgs, completed_tools = [], []
+    evicted_tools, zero_hit_counts, malformed_counts, web_fb = set(), {}, {}, False
+    clues = [*recalled_clues, *build_foreground_steward_and_cadence_clues(user_text, runtime_ctx.get("data_root", "."))]
+    loop_guard = LoopSafetyCoordinator(hard_threshold=4)
+    eff_role, fb_from, reply_text, reasoning, usage, hard_tripped = initial_role, "", "", "", {}, False
     for step in range(MAX_TOOL_STEPS + 1):
-        step_choice = {True: "none", False: None}[step >= MAX_TOOL_STEPS or hard_tripped]
+        step_choice = "none" if (step >= MAX_TOOL_STEPS or hard_tripped) else None
+        step_evicted = evicted_tools if step > 0 else None
+        eff_search = should_enable_dashscope_native_search(user_text, web_fallback_needed=web_fb)
         eff_role, step_fb, _, body = _post_slot_with_fallback(
-            runtime_ctx, role=eff_role, user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_msgs, post_fn=post_fn, tool_choice=step_choice, image_meta=image_meta,
+            runtime_ctx, role=eff_role, user_text=user_text, history=history, recalled_clues=clues, extra_messages=fold_older_personal_tool_observations(extra_msgs), post_fn=post_fn, tool_choice=step_choice, image_meta=image_meta, evicted_tools=step_evicted, enable_search=eff_search,
         )
-        fb_from = fb_from or step_fb
-        raw_usage = body.get("usage")
-        usage = dict(raw_usage) if isinstance(raw_usage, Mapping) else usage
-        reply_text, reasoning, calls = _extract_reply_and_reasoning(body)
+        fb_from, usage = (fb_from or step_fb), (dict(body["usage"]) if isinstance(body.get("usage"), Mapping) else usage)
+        reply_text, reasoning, calls = _recover_if_think_starved(runtime_ctx, eff_role, user_text, history, clues, extra_msgs, post_fn, image_meta, step_evicted, eff_search, *_extract_reply_and_reasoning(body))
         if not calls or step >= MAX_TOOL_STEPS or hard_tripped:
             break
         extra_msgs.append({"role": "assistant", "content": "", "tool_calls": calls})
         for call in calls[:2]:
-            tripped, tool_msg = _execute_one_guarded_tool_call(call, step, runtime_ctx, loop_guard, completed_tools, on_tool_step)
-            extra_msgs.append(tool_msg)
+            tripped, raw_tmsg = _execute_one_guarded_tool_call(call, step, runtime_ctx, loop_guard, completed_tools, on_tool_step)
+            step_web_fb, enriched_out = evaluate_personal_tool_retry_or_eviction(str(raw_tmsg.pop("_tool_name", "")), raw_tmsg.pop("_tool_out", {}), zero_hit_counts=zero_hit_counts, malformed_counts=malformed_counts, evicted_tools=evicted_tools)
+            web_fb = step_web_fb or web_fb
+            raw_tmsg["content"] = json.dumps(enriched_out, ensure_ascii=False)
+            extra_msgs.append(annotate_tool_msg_with_eviction_state(raw_tmsg, evicted_tools))
             hard_tripped = hard_tripped or tripped
-    clean_reply = sanitize_stream_by_phase(reply_text, "FINAL_ANSWER")
+    clean_reply = truncate_repeated_prose_clauses(sanitize_stream_by_phase(reply_text, "FINAL_ANSWER"))
     return {
         "effective_role": eff_role,
         "fallback_from": fb_from,
@@ -1136,29 +1144,32 @@ def _handle_p2p_message(
     if not verdict.get("allowed"):
         return {"ok": False, "reason": verdict.get("reason", "DENIED")}
     effective_chat = str(chat_id or sender_open_id or "p2p_owner")
-    save_owner_p2p_route_0600(runtime_ctx["data_root"], chat_id=effective_chat, owner_open_id=sender_open_id, now_ms=now_ms)
-    att_bytes, att_mime = _fetch_feishu_message_resource_if_configured(runtime_ctx, message_id, raw_content, msg_type)
-    image_meta = extract_sanitized_image_from_inbound(raw_content, msg_type, att_bytes, runtime_ctx.get("data_root"))
-    user_text = _parse_inbound_content(raw_content, msg_type=msg_type, attachment_bytes=att_bytes, mime_type=att_mime, data_root=runtime_ctx.get("data_root"))
-    if not user_text:
-        return {"ok": False, "reason": "EMPTY_MESSAGE"}
-    store = ledger or PersonalSoloLedgerStore(runtime_ctx["data_root"])
-    effective_text = prepend_quoted_parent_context(user_text, store.lookup_message_content(parent_id))
-    inserted, epoch_id = store.record_user_message(message_id=message_id, chat_id=effective_chat, sender_id=sender_open_id, content=user_text, msg_type=msg_type, now_ms=now_ms)
-    eff_reply = reply_fn or _reply_feishu_text
-    if not inserted:
-        return _handle_duplicate_inbound_recovery(runtime_ctx, store, message_id=message_id, reply_fn=eff_reply, now_ms=now_ms)
-    _notify_personal_basket_on_user_message(runtime_ctx["data_root"], sender_open_id, effective_chat, user_text)
-    eff_card_reply, eff_card_patch = card_reply_fn or _reply_feishu_card, card_patch_fn or _patch_feishu_card
-    shortcut = _try_dispatch_solo_card_shortcut(runtime_ctx, sender_open_id=sender_open_id, effective_chat=effective_chat, message_id=message_id, user_text=user_text, reply_fn=eff_reply, card_reply_fn=eff_card_reply, card_patch_fn=eff_card_patch)
-    if shortcut is not None:
-        return shortcut
-    return _dispatch_model_and_reply(
-        runtime_ctx, store, message_id=message_id, chat_id=effective_chat, epoch_id=epoch_id, user_text=effective_text,
-        msg_type=msg_type, sender_open_id=sender_open_id, sticky_cache=sticky_cache, post_fn=post_fn or _http_post_json,
-        reply_fn=eff_reply, card_reply_fn=eff_card_reply, card_patch_fn=eff_card_patch, react_fn=react_fn, delete_fn=delete_fn,
-        now_ms=now_ms, image_meta=image_meta,
-    )
+    with get_chat_turn_serial_lock(effective_chat):
+        save_owner_p2p_route_0600(runtime_ctx["data_root"], chat_id=effective_chat, owner_open_id=sender_open_id, now_ms=now_ms)
+        att_bytes, att_mime = _fetch_feishu_message_resource_if_configured(runtime_ctx, message_id, raw_content, msg_type)
+        image_meta = extract_sanitized_image_from_inbound(raw_content, msg_type, att_bytes, runtime_ctx.get("data_root"))
+        user_text = _parse_inbound_content(raw_content, msg_type=msg_type, attachment_bytes=att_bytes, mime_type=att_mime, data_root=runtime_ctx.get("data_root"))
+        if not user_text:
+            return {"ok": False, "reason": "EMPTY_MESSAGE"}
+        remember_recent_chat_attachment(effective_chat, user_text, image_meta, now_ms=now_ms)
+        store = ledger or PersonalSoloLedgerStore(runtime_ctx["data_root"])
+        quoted_text = prepend_quoted_parent_context(user_text, store.lookup_message_content(parent_id))
+        effective_text, eff_img = bind_recent_attachment_if_followup(effective_chat, quoted_text, image_meta, now_ms=now_ms)
+        inserted, epoch_id = store.record_user_message(message_id=message_id, chat_id=effective_chat, sender_id=sender_open_id, content=user_text, msg_type=msg_type, now_ms=now_ms)
+        eff_reply = reply_fn or _reply_feishu_text
+        if not inserted:
+            return _handle_duplicate_inbound_recovery(runtime_ctx, store, message_id=message_id, reply_fn=eff_reply, now_ms=now_ms)
+        _notify_personal_basket_on_user_message(runtime_ctx["data_root"], sender_open_id, effective_chat, user_text)
+        eff_card_reply, eff_card_patch = card_reply_fn or _reply_feishu_card, card_patch_fn or _patch_feishu_card
+        shortcut = _try_dispatch_solo_card_shortcut(runtime_ctx, sender_open_id=sender_open_id, effective_chat=effective_chat, message_id=message_id, user_text=user_text, reply_fn=eff_reply, card_reply_fn=eff_card_reply, card_patch_fn=eff_card_patch)
+        if shortcut is not None:
+            return shortcut
+        return _dispatch_model_and_reply(
+            runtime_ctx, store, message_id=message_id, chat_id=effective_chat, epoch_id=epoch_id, user_text=effective_text,
+            msg_type=msg_type, sender_open_id=sender_open_id, sticky_cache=sticky_cache, post_fn=post_fn or _http_post_json,
+            reply_fn=eff_reply, card_reply_fn=eff_card_reply, card_patch_fn=eff_card_patch, react_fn=react_fn, delete_fn=delete_fn,
+            now_ms=now_ms, image_meta=eff_img,
+        )
 
 
 def _deliver_final_response(
@@ -1208,19 +1219,44 @@ def _deliver_final_response(
     return reply_fn(app_id, app_sec, message_id, strip_plain_text_markdown(reply_text)), "text"
 
 
+def _send_or_reply_initial_status_card(
+    runtime_ctx: Mapping[str, Any],
+    message_id: str,
+    chat_id: str,
+    init_card: Mapping[str, Any],
+    card_reply_fn: Callable[[str, str, str, Mapping[str, Any]], str],
+) -> str:
+    app_id, app_sec = str(runtime_ctx["feishu_app_id"]), str(runtime_ctx["feishu_app_secret"])
+    if message_id.startswith("followup:") and chat_id and card_reply_fn is _reply_feishu_card:
+        return str(_send_feishu_proactive_p2p(app_id, app_sec, chat_id, init_card, receive_id_type="chat_id", domain=str(runtime_ctx.get("feishu_domain") or "")) or "")
+    return str(card_reply_fn(app_id, app_sec, message_id, init_card) or "")
+
+
 def _emit_initial_turtle_status_card(
     runtime_ctx: Mapping[str, Any],
     *,
     message_id: str,
     role: str,
     card_reply_fn: Callable[[str, str, str, Mapping[str, Any]], str],
+    chat_id: str = "",
 ) -> str:
     label = {True: "小乌龟正在深度梳理上下文", False: "小乌龟正在理清思路"}[role == "DEEP"]
     init_card = build_personal_status_trace_card(stage="model", step_no=1, current_tool=label, completed_steps=[], model_role=role, fallback_text=label)
     try:
-        return str(card_reply_fn(str(runtime_ctx["feishu_app_id"]), str(runtime_ctx["feishu_app_secret"]), message_id, init_card) or "")
+        return _send_or_reply_initial_status_card(runtime_ctx, message_id, chat_id, init_card, card_reply_fn)
     except _HTTP_IO_ERRORS:
         return ""
+
+
+def _invoke_or_short_circuit_missing_material(runtime_ctx: Mapping[str, Any], store: PersonalSoloLedgerStore, chat_id: str, epoch_id: str, message_id: str, sender_open_id: str, role: str, clean_text: str, missing_att_reply: str | None, post_fn: Callable[..., tuple[int, dict[str, Any]]], on_tool_fn: Callable[[int, str, list[str]], None], image_meta: Mapping[str, Any] | None, turn_state: dict[str, Any], now_ms: int | None) -> dict[str, Any]:
+    if missing_att_reply is not None:
+        return {"effective_role": role, "fallback_from": "", "reply_text": missing_att_reply, "reasoning_content": "", "usage": {}, "completed_tools": []}
+    history = store.load_recent_epoch_history(chat_id, epoch_id, exclude_message_id=message_id)
+    clues = store.recall_hybrid_memory(clean_text, embedding_url=str(runtime_ctx.get("embedding_url") or ""), current_epoch_id=epoch_id)
+    overflow_clue = store.load_epoch_overflow_verbatim_clue(chat_id, epoch_id, exclude_message_id=message_id)
+    eff_clues = [*clues, overflow_clue] if overflow_clue else clues
+    turn_ctx = {**runtime_ctx, "chat_id": chat_id, "message_id": message_id, "owner_open_id": sender_open_id, "ledger": store, "turn_state": turn_state, "now_ms": now_ms}
+    return _run_model_tool_loop(turn_ctx, initial_role=role, user_text=clean_text, history=history, recalled_clues=eff_clues, post_fn=post_fn, on_tool_step=on_tool_fn, image_meta=image_meta)
 
 
 def _dispatch_model_and_reply(
@@ -1244,10 +1280,12 @@ def _dispatch_model_and_reply(
     now_ms: int | None = None,
     image_meta: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    route_dec = auto_select_personal_slot_role(user_text, msg_type=msg_type, sticky_cache=sticky_cache, topic_key=f"{chat_id}:{epoch_id}")
+    has_att = bool(image_meta) or ("[文件附件已解析:" in user_text)
+    route_dec = auto_select_personal_slot_role(user_text, msg_type=msg_type, has_attachment=has_att, sticky_cache=sticky_cache, topic_key=f"{chat_id}:{epoch_id}")
     role = "DEEP" if str(override_role or "").upper() == "DEEP" else route_dec["role"]
     clean_text = route_dec["clean_text"]
-    status_card_id = _emit_initial_turtle_status_card(runtime_ctx, message_id=message_id, role=role, card_reply_fn=card_reply_fn)
+    missing_att_reply = build_missing_attachment_clarification(clean_text, image_meta)
+    status_card_id = _emit_initial_turtle_status_card(runtime_ctx, message_id=message_id, role=role, card_reply_fn=card_reply_fn, chat_id=chat_id)
 
     def _on_tool(step_no: int, tool_name: str, done_list: list[str]) -> None:
         if not status_card_id or is_status_card_sealed(status_card_id) or not should_allow_feishu_status_card_patch(status_card_id, stage="tool", is_terminal=False):
@@ -1255,16 +1293,10 @@ def _dispatch_model_and_reply(
         upd = build_personal_status_trace_card(stage="tool", step_no=step_no, current_tool=tool_name, completed_steps=done_list, model_role=role)
         card_patch_fn(str(runtime_ctx["feishu_app_id"]), str(runtime_ctx["feishu_app_secret"]), status_card_id, upd)
 
-    history = store.load_recent_epoch_history(chat_id, epoch_id, exclude_message_id=message_id)
-    clues = store.recall_hybrid_memory(clean_text, embedding_url=str(runtime_ctx.get("embedding_url") or ""), current_epoch_id=epoch_id)
-    overflow_clue = store.load_epoch_overflow_verbatim_clue(chat_id, epoch_id, exclude_message_id=message_id)
-    if overflow_clue:
-        clues = [*clues, overflow_clue]
     turn_state: dict[str, Any] = {}
-    turn_ctx = {**runtime_ctx, "chat_id": chat_id, "message_id": message_id, "owner_open_id": sender_open_id, "ledger": store, "turn_state": turn_state, "now_ms": now_ms}
     t0 = time.monotonic()
     try:
-        out = _run_model_tool_loop(turn_ctx, initial_role=role, user_text=clean_text, history=history, recalled_clues=clues, post_fn=post_fn, on_tool_step=_on_tool, image_meta=image_meta)
+        out = _invoke_or_short_circuit_missing_material(runtime_ctx, store, chat_id, epoch_id, message_id, sender_open_id, role, clean_text, missing_att_reply, post_fn, _on_tool, image_meta, turn_state, now_ms)
     except (_HTTP_IO_ERRORS + (KeyError, TypeError, sqlite3.Error)) as exc:
         store.write_fault_receipt(message_id, "MODEL_INVOKE", str(exc))
         turn_state["fault_card"] = build_turtle_fault_retry_card(data_root=runtime_ctx["data_root"], source_message_id=message_id, chat_id=chat_id, owner_open_id=sender_open_id, explicit_secret=str(runtime_ctx.get("pref_hmac_secret") or ""))
@@ -1324,14 +1356,7 @@ def _build_lark_event_handler(
     return builder.build()
 
 
-def _write_startup_stopped_status(
-    ctx: Mapping[str, Any],
-    *,
-    last_error: str,
-    outbound_token_ok: bool | None = None,
-    outbound_error_code: str = "",
-    last_outbound_error: Mapping[str, Any] | None = None,
-) -> None:
+def _write_startup_stopped_status(ctx: Mapping[str, Any], *, last_error: str, outbound_token_ok: bool | None = None, outbound_error_code: str = "", last_outbound_error: Mapping[str, Any] | None = None) -> None:
     paths = XuanwuPlatformPaths(edition="personal_solo")
     dirs = paths.ensure_dirs()
     detail: dict[str, Any] = {"feishu_app_id": ctx["feishu_app_id"], "last_error": last_error}
@@ -1475,11 +1500,7 @@ def _mark_impulse_disk_flushed(state_path: Path, now_mono: float) -> None:
         _IMPULSE_DISK_FLUSH_MONO[str(state_path)] = now_mono
 
 
-def _resolve_active_owner_and_sender(
-    runtime_ctx: Mapping[str, Any],
-    store: PersonalSoloLedgerStore,
-    send_fn: Callable[[dict[str, Any]], bool] | None,
-) -> tuple[str, str, Callable[[dict[str, Any]], bool] | None]:
+def _resolve_active_owner_and_sender(runtime_ctx: Mapping[str, Any], store: PersonalSoloLedgerStore, send_fn: Callable[[dict[str, Any]], bool] | None) -> tuple[str, str, Callable[[dict[str, Any]], bool] | None]:
     sess = store.latest_active_owner_session()
     owner_id = str(sess.get("owner_open_id") or runtime_ctx.get("owner_open_id") or "ou_owner_01")
     chat_id = str(sess.get("chat_id") or runtime_ctx.get("owner_chat_id") or "")
@@ -1492,13 +1513,7 @@ def _resolve_active_owner_and_sender(
     return owner_id, chat_id, None
 
 
-def _build_personal_impulse_lifecycle_hooks(
-    store: PersonalSoloLedgerStore,
-    *,
-    owner_id: str,
-    chat_id: str,
-    now_wall_ms: int | None,
-) -> dict[str, Callable[..., bool]]:
+def _build_personal_impulse_lifecycle_hooks(store: PersonalSoloLedgerStore, *, owner_id: str, chat_id: str, now_wall_ms: int | None) -> dict[str, Callable[..., bool]]:
     def _record_turn(_wid: str, _ik: str = "") -> bool:
         if not chat_id:
             return True
@@ -1511,14 +1526,7 @@ def _build_personal_impulse_lifecycle_hooks(
     return {"register_work_fn": _record_turn, "append_l1_raw_fn": _record_turn, "bind_observation_fn": _record_turn}
 
 
-def tick_personal_idle_impulse(
-    runtime_ctx: Mapping[str, Any],
-    *,
-    now_wall_ms: int | None = None,
-    speak_roll: float | None = None,
-    send_fn: Callable[[dict[str, Any]], bool] | None = None,
-    force_disk_flush: bool = False,
-) -> tuple[Any, dict[str, Any] | None]:
+def tick_personal_idle_impulse(runtime_ctx: Mapping[str, Any], *, now_wall_ms: int | None = None, speak_roll: float | None = None, send_fn: Callable[[dict[str, Any]], bool] | None = None, force_disk_flush: bool = False) -> tuple[Any, dict[str, Any] | None]:
     """Run one Personal-Solo idle steward/impulse tick with >=300s disk flush throttle (<=288 writes/day)."""
     from xcsoa_runtime.l3.impulse_engine import ImpulseDecision, run_idle_impulse_heartbeat_tick
 
@@ -1531,31 +1539,14 @@ def tick_personal_idle_impulse(
         return ImpulseDecision(False, "DISK_FLUSH_THROTTLED_300S", None, 0.0, {}, None, 0, 0), None
     store = PersonalSoloLedgerStore(root)
     owner_id, chat_id, eff_sender = _resolve_active_owner_and_sender(runtime_ctx, store, send_fn)
-    bridge = L4WeeklyChildSignalBridge(habit_cadence_path=root / "R3" / "Workspace" / "habit_cadence.json")
-    sig = bridge.build_impulse_signal()
+    sig = L4WeeklyChildSignalBridge(habit_cadence_path=root / "R3" / "Workspace" / "habit_cadence.json").build_impulse_signal()
     hooks = _build_personal_impulse_lifecycle_hooks(store, owner_id=owner_id, chat_id=chat_id, now_wall_ms=now_wall_ms)
-    dec, card = run_idle_impulse_heartbeat_tick(
-        r1_dir,
-        edition="PERSONAL",
-        actor_id=owner_id,
-        chat_kind="PERSONAL_OWNER_P2P",
-        foreground_busy=False,
-        now_wall_ms=now_wall_ms,
-        drive_boost=float(sig["drive_boost"]),
-        speak_roll=speak_roll,
-        send_fn=eff_sender,
-        lifecycle_hooks=hooks,
-    )
+    dec, card = run_personal_steward_idle_impulse_tick(root, r1_dir, owner_id=owner_id, now_wall_ms=now_wall_ms, drive_boost=float(sig["drive_boost"]), speak_roll=speak_roll, send_fn=eff_sender, lifecycle_hooks=hooks, curiosity_item=runtime_ctx.get("curiosity_item"))
     _mark_impulse_disk_flushed(state_path, now_mono)
     return dec, card
 
 
-def dispatch_due_personal_reminders(
-    runtime_ctx: Mapping[str, Any],
-    *,
-    now_ms: int | None = None,
-    send_card_fn: Callable[[str, str, dict[str, Any]], bool] | None = None,
-) -> list[dict[str, Any]]:
+def dispatch_due_personal_reminders(runtime_ctx: Mapping[str, Any], *, now_ms: int | None = None, send_card_fn: Callable[[str, str, dict[str, Any]], bool] | None = None) -> list[dict[str, Any]]:
     """5s heartbeat due-reminder dispatcher backed by ProactiveOutboxSagaFSM."""
     app_id, app_sec = str(runtime_ctx.get("feishu_app_id") or ""), str(runtime_ctx.get("feishu_app_secret") or "")
     dom = str(runtime_ctx.get("feishu_domain") or "")
@@ -1567,16 +1558,36 @@ def dispatch_due_personal_reminders(
 
 
 def _run_5s_heartbeat_proactive_tasks(runtime_ctx: Mapping[str, Any], ledger: PersonalSoloLedgerStore | None) -> None:
-    dispatch_due_personal_reminders(runtime_ctx)
-    scan_and_dispatch_due_personal_reminders(runtime_ctx)
-    if ledger is not None:
-        app_id, app_sec = str(runtime_ctx.get("feishu_app_id") or ""), str(runtime_ctx.get("feishu_app_secret") or "")
-        dom = str(runtime_ctx.get("feishu_domain") or "")
-        maybe_dispatch_morning_continuity_card(
-            runtime_ctx, ledger, tz=resolve_personal_timezone(runtime_ctx.get("config")),
-            send_card_fn=lambda rid, rtype, card: bool(_send_feishu_proactive_p2p(app_id, app_sec, rid, card, receive_id_type=rtype, domain=dom)),
-            route_loader=load_owner_p2p_route,
-        )
+    try:
+        dispatch_due_personal_reminders(runtime_ctx)
+        scan_and_dispatch_due_personal_reminders(runtime_ctx)
+        if ledger is not None:
+            app_id, app_sec, dom = str(runtime_ctx.get("feishu_app_id") or ""), str(runtime_ctx.get("feishu_app_secret") or ""), str(runtime_ctx.get("feishu_domain") or "")
+            tz = resolve_personal_timezone(runtime_ctx.get("config"))
+            sender = lambda rid, rtype, payload: bool(_send_feishu_proactive_p2p(app_id, app_sec, rid, payload, receive_id_type=rtype, domain=dom))
+            maybe_run_scheduled_personal_overnight_dream(runtime_ctx, ledger, tz=tz)
+            maybe_dispatch_morning_continuity_card(runtime_ctx, ledger, tz=tz, send_card_fn=sender, route_loader=load_owner_p2p_route)
+            maybe_dispatch_personal_morning_greeting(runtime_ctx, ledger, tz=tz, send_text_or_card_fn=sender, route_loader=load_owner_p2p_route)
+    except (_HTTP_IO_ERRORS + (KeyError, TypeError, sqlite3.Error)) as exc:
+        if ledger is not None:
+            ledger.write_fault_receipt("heartbeat_5s", "HEARTBEAT_PROACTIVE_DEGRADED", str(exc))
+
+
+def _safe_heartbeat_tick(status_file: Path, base_meta: Mapping[str, Any], runtime_ctx: Mapping[str, Any] | None, ledger: PersonalSoloLedgerStore | None) -> None:
+    try:
+        _write_status_file(status_file, "CONNECTED", _merge_preserved_outbound_fields(status_file, base_meta))
+    except OSError:
+        pass
+    if runtime_ctx is not None:
+        _run_5s_heartbeat_proactive_tasks(runtime_ctx, ledger)
+
+
+def _safe_impulse_tick(runtime_ctx: Mapping[str, Any], ledger: PersonalSoloLedgerStore | None) -> None:
+    try:
+        tick_personal_idle_impulse(runtime_ctx)
+    except (_HTTP_IO_ERRORS + (KeyError, TypeError, sqlite3.Error)) as exc:
+        if ledger is not None:
+            ledger.write_fault_receipt("impulse_60s", "IMPULSE_TICK_DEGRADED", str(exc))
 
 
 def _monitor_ws_with_heartbeat(
@@ -1601,12 +1612,10 @@ def _monitor_ws_with_heartbeat(
         time.sleep(0.5)
         now_m = time.monotonic()
         if now_m - last_hb >= HEARTBEAT_INTERVAL_S:
-            _write_status_file(status_file, "CONNECTED", _merge_preserved_outbound_fields(status_file, base_meta))
-            if runtime_ctx is not None:
-                _run_5s_heartbeat_proactive_tasks(runtime_ctx, ledger)
+            _safe_heartbeat_tick(status_file, base_meta, runtime_ctx, ledger)
             last_hb = now_m
         if runtime_ctx is not None and (now_m - last_proactive) >= PROACTIVE_CHECK_INTERVAL_S:
-            tick_personal_idle_impulse(runtime_ctx)
+            _safe_impulse_tick(runtime_ctx, ledger)
             last_proactive = now_m
 
 

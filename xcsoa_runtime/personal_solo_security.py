@@ -466,12 +466,41 @@ def _fetch_tenant_token(app_id: str, app_secret: str, *, domain: str = "") -> st
     return ""
 
 
+def _is_retryable_token_expiry(status: int, body: Any) -> bool:
+    doc = body if isinstance(body, Mapping) else {}
+    safe_code = _sanitize_feishu_code(doc.get("code"))
+    return int(status) == 401 or safe_code in FEISHU_TOKEN_EVICT_CODES or safe_code == "99991668"
+
+
+def _feishu_authed_json_with_refresh(
+    method: str,
+    url: str,
+    payload: Mapping[str, Any],
+    *,
+    app_id: str,
+    app_secret: str,
+    domain: str = "",
+    timeout_s: float = 12.0,
+) -> tuple[int, dict[str, Any]] | None:
+    token = _fetch_tenant_token(app_id, app_secret, domain=domain)
+    if not token:
+        return None
+    status, body = _http_json_request(method, url, payload, headers={"Authorization": f"Bearer {token}"}, timeout_s=timeout_s)
+    if _is_retryable_token_expiry(status, body):
+        FEISHU_TENANT_TOKEN_CACHE.invalidate(app_id)
+        refreshed = probe_feishu_tenant_token(app_id, app_secret, use_cache=False, domain=domain)
+        new_tok = str(refreshed.get("token") or "")
+        if new_tok:
+            return _http_json_request(method, url, payload, headers={"Authorization": f"Bearer {new_tok}"}, timeout_s=timeout_s)
+    return status, body
+
+
 def _handle_outbound_http_result(app_id: str, stage: str, status: int, body: Any) -> tuple[bool, Mapping[str, Any]]:
     doc = body if isinstance(body, Mapping) else {}
     safe_code = _sanitize_feishu_code(doc.get("code"))
     if status == 200 and safe_code == "0":
         return True, doc
-    if status == 401 or safe_code in FEISHU_TOKEN_EVICT_CODES:
+    if _is_retryable_token_expiry(status, doc):
         FEISHU_TENANT_TOKEN_CACHE.invalidate(app_id)
     safe_log = _sanitize_log_id(doc.get("log_id") or doc.get("x_tt_logid") or getattr(_LAST_HTTP_META, "log_id", "NONE"))
     print(f"FEISHU_OUTBOUND_FAILED stage={stage} http={status} code={safe_code} log_id={safe_log}", file=sys.stderr)
@@ -482,67 +511,69 @@ def _handle_outbound_http_result(app_id: str, stage: str, status: int, body: Any
     return False, doc
 
 
+def _extract_replied_card_mid(ok: bool, doc: Mapping[str, Any], fallback_mid: str) -> str:
+    if not ok:
+        return ""
+    data = doc.get("data")
+    if isinstance(data, Mapping) and data.get("message_id"):
+        return str(data["message_id"])
+    return fallback_mid
+
+
 def _reply_feishu_text(app_id: str, app_secret: str, message_id: str, reply_text: str, *, domain: str = "") -> bool:
     _LAST_OUTBOUND_FAILURE.info = None
-    token = _fetch_tenant_token(app_id, app_secret, domain=domain)
-    if not token or not message_id:
+    if not message_id:
         return False
     reply_url = f"{resolve_feishu_open_base(domain=domain)}/open-apis/im/v1/messages/{message_id}/reply"
     try:
-        status, body = _http_post_json(
-            reply_url,
-            {"content": json.dumps({"text": reply_text}, ensure_ascii=False), "msg_type": "text"},
-            headers={"Authorization": f"Bearer {token}"},
-            timeout_s=12.0,
+        res = _feishu_authed_json_with_refresh(
+            "POST", reply_url, {"content": json.dumps({"text": reply_text}, ensure_ascii=False), "msg_type": "text"},
+            app_id=app_id, app_secret=app_secret, domain=domain, timeout_s=12.0,
         )
     except _HTTP_IO_ERRORS as exc:
         _record_outbound_failure(stage="reply_text", http_status=0, safe_code="TIMEOUT" if _is_timeout_exception(exc) else "UNKNOWN", safe_log_id="NONE", human_hint="飞书文本发送超时，送达状态未知，已暂停自动重发。", timeout=True)
         return False
-    ok, _ = _handle_outbound_http_result(app_id, "reply_text", int(status), body)
+    if res is None:
+        return False
+    ok, _ = _handle_outbound_http_result(app_id, "reply_text", int(res[0]), res[1])
     return ok
 
 
 def _reply_feishu_card(app_id: str, app_secret: str, message_id: str, card_obj: Mapping[str, Any], *, domain: str = "") -> str:
     _LAST_OUTBOUND_FAILURE.info = None
-    token = _fetch_tenant_token(app_id, app_secret, domain=domain)
-    if not token or not message_id:
+    if not message_id:
         return ""
     reply_url = f"{resolve_feishu_open_base(domain=domain)}/open-apis/im/v1/messages/{message_id}/reply"
     try:
-        status, body = _http_post_json(
-            reply_url,
-            {"content": json.dumps(dict(card_obj), ensure_ascii=False), "msg_type": "interactive"},
-            headers={"Authorization": f"Bearer {token}"},
-            timeout_s=12.0,
+        res = _feishu_authed_json_with_refresh(
+            "POST", reply_url, {"content": json.dumps(dict(card_obj), ensure_ascii=False), "msg_type": "interactive"},
+            app_id=app_id, app_secret=app_secret, domain=domain, timeout_s=12.0,
         )
     except _HTTP_IO_ERRORS as exc:
         _record_outbound_failure(stage="reply_card", http_status=0, safe_code="TIMEOUT" if _is_timeout_exception(exc) else "UNKNOWN", safe_log_id="NONE", human_hint="飞书卡片发送超时，送达状态未知，已暂停自动重发。", timeout=True)
         return ""
-    ok, doc = _handle_outbound_http_result(app_id, "reply_card", int(status), body)
-    if not ok:
+    if res is None:
         return ""
-    data = doc.get("data") if isinstance(doc.get("data"), Mapping) else {}
-    return str(data.get("message_id") or message_id)
+    ok, doc = _handle_outbound_http_result(app_id, "reply_card", int(res[0]), res[1])
+    return _extract_replied_card_mid(ok, doc, message_id)
 
 
 def _patch_feishu_card(app_id: str, app_secret: str, card_message_id: str, card_obj: Mapping[str, Any], *, domain: str = "") -> bool:
     _LAST_OUTBOUND_FAILURE.info = None
-    token = _fetch_tenant_token(app_id, app_secret, domain=domain)
-    if not token or not card_message_id:
+    if not card_message_id:
         return False
     patch_url = f"{resolve_feishu_open_base(domain=domain)}/open-apis/im/v1/messages/{card_message_id}"
     try:
-        status, body = _http_json_request(
-            "PATCH",
-            patch_url,
-            {"content": json.dumps(dict(card_obj), ensure_ascii=False)},
-            headers={"Authorization": f"Bearer {token}"},
-            timeout_s=12.0,
+        res = _feishu_authed_json_with_refresh(
+            "PATCH", patch_url, {"content": json.dumps(dict(card_obj), ensure_ascii=False)},
+            app_id=app_id, app_secret=app_secret, domain=domain, timeout_s=12.0,
         )
     except _HTTP_IO_ERRORS as exc:
         _record_outbound_failure(stage="patch_card", http_status=0, safe_code="TIMEOUT" if _is_timeout_exception(exc) else "UNKNOWN", safe_log_id="NONE", human_hint="飞书卡片更新超时，送达状态未知，已暂停自动重发。", timeout=True)
         return False
-    ok, _ = _handle_outbound_http_result(app_id, "patch_card", int(status), body)
+    if res is None:
+        return False
+    ok, _ = _handle_outbound_http_result(app_id, "patch_card", int(res[0]), res[1])
     return ok
 
 
@@ -618,22 +649,21 @@ def _send_feishu_proactive_p2p(
 ) -> str:
     """Send proactive P2P text or Schema 2.0 interactive card to active Personal Solo owner."""
     _LAST_OUTBOUND_FAILURE.info = None
-    token = _fetch_tenant_token(app_id, app_secret, domain=domain)
-    if not token or not receive_id:
+    if not receive_id:
         return ""
     msg_type, encoded = _encode_proactive_p2p_body(content_or_card)
     create_url = f"{resolve_feishu_open_base(domain=domain)}/open-apis/im/v1/messages?receive_id_type={receive_id_type}"
     try:
-        status, body = _http_post_json(
-            create_url,
-            {"receive_id": str(receive_id), "msg_type": msg_type, "content": encoded},
-            headers={"Authorization": f"Bearer {token}"},
-            timeout_s=12.0,
+        res = _feishu_authed_json_with_refresh(
+            "POST", create_url, {"receive_id": str(receive_id), "msg_type": msg_type, "content": encoded},
+            app_id=app_id, app_secret=app_secret, domain=domain, timeout_s=12.0,
         )
     except _HTTP_IO_ERRORS as exc:
         _record_outbound_failure(stage="proactive_p2p", http_status=0, safe_code="TIMEOUT" if _is_timeout_exception(exc) else "UNKNOWN", safe_log_id="NONE", human_hint="主动私聊发送超时。", timeout=True)
         return ""
-    ok, doc = _handle_outbound_http_result(app_id, "proactive_p2p", int(status), body)
+    if res is None:
+        return ""
+    ok, doc = _handle_outbound_http_result(app_id, "proactive_p2p", int(res[0]), res[1])
     data = doc.get("data") if ok and isinstance(doc.get("data"), Mapping) else {}
     return str(data.get("message_id") or "")
 
