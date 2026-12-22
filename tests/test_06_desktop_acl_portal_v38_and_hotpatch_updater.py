@@ -67,6 +67,7 @@ class Test06DesktopAclPortalV38AndHotpatchUpdater(unittest.TestCase):
         self.assertIn('.remote(format!("http://127.0.0.1:{}", port))', rust)
         self.assertEqual(rust.count(".remote("), 3)
         self.assertLess(rust.index(".build()?;"), rust.index("start_bundled_embedding_if_needed(&res_for_bg)"))
+        self.assertIn("TcpStream::connect_timeout(&bridge_addr, Duration::from_millis(15)).is_ok()", rust)
         self.assertNotRegex(rust, r"else\s+if\b|[\U0001f300-\U0001faff\u60a8]")
         nsi = (REPO_ROOT / "packaging/windows_nsis/installer_hooks.nsi").read_text(encoding="utf-8")
         self.assertIn("xuanwu_ai_personal_desktop.exe", nsi)

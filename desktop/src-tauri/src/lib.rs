@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
@@ -1936,8 +1936,11 @@ fn bridge_response(route: String, clean_params: BTreeMap<String, Value>) -> Resu
     }
     let qs = build_query_string(&clean_params);
     let bridge_port = resolve_port_safe("XUANWU_READONLY_BRIDGE_PORT", DEFAULT_READONLY_BRIDGE_PORT);
-    if let Ok(val) = http_get_local_json(bridge_port, &format!("{}{}", route, qs), None) {
-        return checked_read(val);
+    let bridge_addr = SocketAddr::from(([127, 0, 0, 1], bridge_port));
+    if TcpStream::connect_timeout(&bridge_addr, Duration::from_millis(15)).is_ok() {
+        if let Ok(val) = http_get_local_json(bridge_port, &format!("{}{}", route, qs), None) {
+            return checked_read(val);
+        }
     }
     if let Some(indexed) = query_personal_readonly_indexer(&route) {
         return checked_read(indexed);
