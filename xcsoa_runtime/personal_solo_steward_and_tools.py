@@ -122,15 +122,36 @@ def _http_get_json_direct(url: str, *, timeout_s: float) -> Any:
     return json.loads(resp.body.decode("utf-8", errors="replace")) if resp.status == 200 else None
 
 
+def _unwrap_local_18790_rows(doc: Any) -> Any:
+    if not isinstance(doc, Mapping):
+        return doc
+    data = doc.get("data")
+    nested = (data.get("items") or data.get("stories")) if isinstance(data, Mapping) else data
+    return doc.get("items") or doc.get("stories") or doc.get("articles") or nested
+
+
+def _extract_feed_item_url(item: Mapping[str, Any]) -> str:
+    links = item.get("links") if isinstance(item.get("links"), Mapping) else {}
+    cand = links.get("original") or item.get("source_url") or item.get("sourceUrl") or item.get("url") or item.get("link") or ""
+    return str(cand).strip()
+
+
 def _probe_local_18790_feed(timeout_s: float) -> list[dict[str, str]] | None:
     port = int(os.environ.get("XUANWU_LOCAL_HOT_PORT", "18790") or 18790)
-    for ep in ("/api/hot/top", "/api/digest/today", "/feed.json"):
+    endpoints = (
+        "/api/v1/items?mode=selected&window=24h&limit=10",
+        "/api/v1/items?limit=10",
+        "/api/v1/stories?limit=10",
+        "/api/hot/top",
+        "/api/digest/today",
+        "/feed.json",
+    )
+    for ep in endpoints:
         try:
             doc = _http_get_json_direct(f"http://127.0.0.1:{port}{ep}", timeout_s=min(1.0, timeout_s))
         except (PinnedTransportError, OSError, urllib.error.URLError, ValueError, TimeoutError):
             continue
-        rows = doc.get("items") or doc.get("articles") or doc.get("data") if isinstance(doc, Mapping) else doc
-        hits = _normalize_feed_rows(rows, source_tag="local_hot_18790")
+        hits = _normalize_feed_rows(_unwrap_local_18790_rows(doc), source_tag="local_hot_18790")
         if hits:
             return hits
     return None
@@ -144,9 +165,9 @@ def _normalize_feed_rows(rows: Any, *, source_tag: str) -> list[dict[str, str]]:
         if not isinstance(item, Mapping):
             continue
         title = str(item.get("title") or item.get("headline") or "").strip()[:120]
-        url = str(item.get("url") or item.get("link") or item.get("source_url") or "").strip()
-        snip = str(item.get("summary") or item.get("digest") or item.get("description") or title).strip()[:280]
-        if title and url.startswith(("https://", "http://127.0.0.1")):
+        url = _extract_feed_item_url(item)
+        snip = str(item.get("summary") or item.get("one_liner") or item.get("digest") or item.get("description") or title).strip()[:280]
+        if title and url.startswith("https://"):
             hits.append({"title": title, "snippet": snip, "url": url, "source": source_tag})
     return hits
 
