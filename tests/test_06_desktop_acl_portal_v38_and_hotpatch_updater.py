@@ -34,7 +34,7 @@ EXPECTED_ASYNC_COMMANDS = tuple(c for c in EXPECTED_TAURI_COMMANDS if c != "xuan
 
 class Test06DesktopAclPortalV38AndHotpatchUpdater(unittest.TestCase):
     def test_tauri_213_ten_command_acl_and_esbuild_portal_v105(self) -> None:
-        self.assertEqual(PERSONAL_CURRENT_VERSION, "1.0.5-personal-solo")
+        self.assertEqual(PERSONAL_CURRENT_VERSION, "1.0.6.2-personal-solo")
         cap = json.loads((REPO_ROOT / "desktop/src-tauri/capabilities/default.json").read_text(encoding="utf-8"))
         perms = set(cap.get("permissions") or ())
         self.assertIs(cap.get("local"), True)

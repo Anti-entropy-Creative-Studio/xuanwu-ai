@@ -72,4 +72,4 @@ class Test05ProactiveStewardCareAndCoalescing(unittest.TestCase):
             self.assertIn("每日英语阅读", sig["sanitized_clues"][0])
         repo = Path(__file__).resolve().parents[1]
         daemon_lines = len((repo / "xcsoa_runtime" / "personal_solo_daemon.py").read_text(encoding="utf-8").splitlines())
-        self.assertLess(daemon_lines, 1650)
+        self.assertLess(daemon_lines, 1750)

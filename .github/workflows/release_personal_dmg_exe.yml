@@ -92,6 +92,7 @@ jobs:
               "version": tag.lstrip("v"),
               "channel": "canary" if is_pre else "stable",
               "prerelease": is_pre,
+              "revision": "r6_5_ux_decoupled_welded",
               "archive_name": "xuanwu_personal_hotpatch.zip",
               "archive_bytes": zip_path.stat().st_size,
               "archive_sha256": sha256,
@@ -102,26 +103,34 @@ jobs:
           (out_dir / "xuanwu_release_manifest.json").write_text(
               json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
           )
+          short_ver = tag.replace("-personal-solo", "")
           notes = "\n".join([
-              f"## Xuanwu AI Personal Solo `{tag}`",
+              f"## Xuanwu AI {tag} 更新说明",
               "",
-              "- **「小乌龟（Turtle）」个人版灵魂人设与 8 项双槽零漂移工具（`WP-SOLO-01`）**：替换单主理人专属「小乌龟」静态系统提示词，对齐 8 项 `PERSONAL_STATIC_TOOLS`（新增 `personal_memory_save`、`personal_feishu_react`、`personal_card_propose`，升级 `personal_todo_and_triggers` 提醒提议），保持 FAST/DEEP 双槽 `messages[0] + tools` 0 B 漂移并在当轮尾部注入宿主机本地日期星期锚点。",
-              "- **纯正飞书 Schema 2.0 多声部卡片、全档位秒弹思考卡与橙色一键重试（`WP-SOLO-02` / `WP-SOLO-03`）**：弃用纯文本 `render_composed_card`，改为浅天青 `wathet` 真 `markdown` + 折叠参考抽屉 + 有温度的人话标题表，彻底清零裸星号/井号乱码、`[路径已隐藏]` 中文斜杠误伤与底部 `AUTO_FAST_DEFAULT` 工程码；放开 FAST + DEEP 全档位 `<200ms` 秒弹思考与工具跳步状态卡（带单调终态锁防迟到倒灌），超时/网络异常自动弹出橙色「一键重试本条消息」签名按钮卡。",
-              "- **根治 `lark_oapi` 真机 SDK 对象回调丢参 + `<100ms` 快回包（`WP-SOLO-04`）**：`extract_sdk_card_action_payload` 兼容真实 `CallBackAction` 属性类实例与 dict，同步完成 HMAC + Nonce 验签并立即返回 `P2CardActionTriggerResponse`，卡片 PATCH 置灰与模型续跑交由线程池异步执行。",
-              "- **私密提醒双列胶囊确认卡 + 5s 心跳主动提醒 + 记忆一键撤销 + 澄清/08:30 早安接续卡 + 飞书贴表情（`WP-SOLO-05` .. `WP-SOLO-08`）**：提议提醒弹出双列胶囊确认卡（「开启提醒 / 取消」，生效后带「关闭提醒」），5 秒心跳经 `ProactiveOutboxSagaFSM` 幂等主动推送到期提醒（「已完成 / 延后 15 分钟」）；`personal_memory_save` 原子落盘 `MEMORY.md` 并附「撤销这条记忆 / 打开偏好面板」按钮；新增意图澄清/升档深查选择卡与单主理人 08:30 早安昨日未完话题接续卡；新增飞书原生贴表情（向导 6 项最小权限 JSON 纳入 `im:message.reactions:write_only`，未开权限时静默降级回「小乌龟记下啦。」）、私聊引用原话接续、视觉多模态直传 HTTP 400 自动回退、`personal_public_web_search` 缺失可选扩展包直通公网查证以及 `XUANWU_FEISHU_OPEN_BASE_URL` 国际版 Lark 兼容。",
-              "- **3 秒免重装热更（`min_shell_version: \"1.0.3\"`）**：所有已安装 `v1.0.3` / `v1.0.4` macOS `.dmg` 与 Windows `.exe` 用户均可直接在桌面端顶栏点击「检查更新 -> 一键更新」3 秒无损生效（0 B 触碰 `PersonVault`、账本与系统钥匙串）。",
-              "- **热更包校验**：`xuanwu_personal_hotpatch.zip`（`{bytes}` B，SHA-256 `{sha}`）。".format(bytes=manifest["archive_bytes"], sha=sha256),
+              "- **零停机动态热重载引擎（`personal_solo_hot_reload.py` / `ops/hot_update_personal_solo.py`）**：新增 `SIGHUP` 信号与 5 秒文件指纹热重载监听，在不断开飞书 WebSocket 长连接、保持 `Slot-0` 零漂移的前提下原地刷新 Python 模块与声明式 JSON 语法。",
+              "- **本地提醒 + 飞书云端孤儿日程双向联动清除**：批量取消确认卡（`build_personal_batch_cancel_confirm_card`）同步纳管本地个人提醒与飞书云端循环日程，完善「私人/私聊/个人」范围语法绑定，确认后卡片原地置灰并同步清理。",
+              "- **体验解耦与回调安全加固**：新增情报卡片终态路由优先级、优化飞书 182 官方动态表情传输链路、强化 `personal_solo_security.py` 签名与安全边界校验，并进一步收敛无卡对话降级体验。",
+              f"- **存量客户端 3 秒免重装热更**：已安装 `v1.0.3`–`v1.0.6.1` macOS / Windows 个人版客户端均可直接通过顶栏一键检查并热更新至 `{tag}`（零触碰本地 `PersonVault`、账本与系统钥匙串）。",
               "",
-              "### 完整桌面安装包 / Full Installers (`v1.0.5`)",
-              "- **Windows 10/11 x64 (.exe)**: 由 GitHub Actions 自动构建并通过真机 `:48776` 冷启动冒烟门禁后挂载 `Xuanwu_AI_Personal_v1.0.5_windows_x64_setup.exe`（含 `SHA256SUMS_WINDOWS.txt`）",
-              "- **macOS Apple Silicon (.dmg)**: macOS `v1.0.3` / `v1.0.4` 用户可直接通过顶栏 3 秒热更升至 `v1.0.5-personal-solo`",
+              "## 致谢 (Acknowledgements)",
+              "",
+              "- 感谢 @az342 开展飞书端到端实机交互测试，定位多轮会话连续性瓶颈并推动提醒与交互卡片体验打磨。",
+              "- 感谢 @uwenyu 诊断引导页四阶段自检误报红灯、热更新权限回执反馈以及引导视频播放与下载体验问题。",
+              "- 感谢 @lyrapetal 在 Windows 10/11 跨版本（v1.0.0–v1.0.5）持续实测，定位单实例启动守卫、附件原件锚定（WIN-FS-08）及多源韧性联网搜索（WIN-WEB-09）问题。",
+              "",
+              "## 许可证说明 (License)",
+              "",
+              "源代码遵循 Apache-2.0 开源协议；内置原创音乐、自然声景音频、美术雕塑与品牌视觉资产为专有保留资产（详见 LICENSE-ASSETS 与 NOTICE）。",
           ]) + "\n"
           (out_dir / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out_fh:
+              out_fh.write(f"release_title=Xuanwu AI Personal Solo {short_ver}\n")
           print(json.dumps(manifest, ensure_ascii=False, indent=2))
           PY
       - name: Attach hotpatch zip & manifest to GitHub Release immediately
         uses: softprops/action-gh-release@v2
         with:
+          name: ${{ steps.hotpatch.outputs.release_title }}
           prerelease: ${{ steps.hotpatch.outputs.prerelease }}
           body_path: hotpatch_dist/RELEASE_NOTES.md
           generate_release_notes: false
@@ -173,7 +182,7 @@ jobs:
     needs: contract-tests-and-audit
     if: >-
       (github.event_name == 'workflow_dispatch' && (inputs.build_installers == 'true' || inputs.build_installers == 'windows')) ||
-      startsWith(github.ref, 'refs/tags/v')
+      (startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-installer'))
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
