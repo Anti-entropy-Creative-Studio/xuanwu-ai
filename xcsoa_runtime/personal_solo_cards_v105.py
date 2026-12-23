@@ -154,7 +154,7 @@ def select_turtle_terminal_card(
     explicit_secret: str = "",
 ) -> dict[str, Any] | None:
     """Pick highest-priority Schema 2.0 terminal card (fault > reminder > choice > markdown final)."""
-    for key in ("fault_card", "reminder_card", "choice_card"):
+    for key in ("fault_card", "reminder_card", "aihot_card", "choice_card"):
         staged = turn_state.get(key)
         if isinstance(staged, dict):
             return staged
@@ -439,26 +439,44 @@ def build_personal_reminder_confirm_card(
 
 
 
+def _normalize_personal_remote_cal_refs(refs: Any) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    for r in (refs if isinstance(refs, (list, tuple)) else ()):
+        cid = str(r.get("calendar_id") or "").strip() if isinstance(r, Mapping) else ""
+        eid = str(r.get("calendar_event_id") or r.get("event_id") or "").strip() if isinstance(r, Mapping) else ""
+        if cid and eid:
+            out.append({"calendar_id": cid, "calendar_event_id": eid, "summary": str(r.get("summary") or "飞书云端提醒日程")[:36]})
+    return out
+
+
 def build_personal_batch_cancel_confirm_card(
     *,
     data_root: Path | str,
     matched_items: list[dict[str, Any]],
     owner_open_id: str = "ou_owner_01",
     explicit_secret: str = "",
+    remote_calendar_event_refs: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
-    """Build signed Schema 2.0 confirmation card before cancelling 1..N personal reminders (UM04 compliant)."""
+    """Build signed Schema 2.0 confirmation card before cancelling local + Feishu cloud personal reminders."""
     import hashlib
 
     todo_ids = [str(it.get("id") or "").strip() for it in matched_items if str(it.get("id") or "").strip()]
-    lines = [
-        f"{idx}. **{sanitize_human_surface_text(str(it.get('title') or '个人提醒'))[:36]}** ｜ {sanitize_human_surface_text(str(it.get('remind_at_local') or '待办'))[:32]}"
-        for idx, it in enumerate(matched_items[:12], 1)
+    rem_refs = _normalize_personal_remote_cal_refs(remote_calendar_event_refs)
+    merged_rows = [
+        *((str(it.get("title") or "个人提醒"), str(it.get("remind_at_local") or "本地提醒")) for it in matched_items),
+        *((str(rf.get("summary") or "飞书云端日程"), "飞书云端循环日程") for rf in rem_refs),
     ]
-    confirm_val = {"kind": PERSONAL_REMINDER_CARD_KIND, "sub_action": "batch_disarm", "todo_ids": todo_ids, "owner_open_id": owner_open_id}
-    abort_val = {"kind": PERSONAL_REMINDER_CARD_KIND, "sub_action": "batch_abort", "todo_ids": todo_ids, "owner_open_id": owner_open_id}
+    lines = [
+        f"{idx}. **{sanitize_human_surface_text(t)[:36]}** ｜ {sanitize_human_surface_text(sub)[:32]}"
+        for idx, (t, sub) in enumerate(merged_rows[:12], 1)
+    ]
+    clean_refs = [{"calendar_id": r["calendar_id"], "calendar_event_id": r["calendar_event_id"]} for r in rem_refs]
+    total_cnt = len(todo_ids) + len(clean_refs)
+    confirm_val = {"kind": PERSONAL_REMINDER_CARD_KIND, "sub_action": "batch_disarm", "todo_ids": todo_ids, "remote_calendar_event_refs": clean_refs, "owner_open_id": owner_open_id}
+    abort_val = {"kind": PERSONAL_REMINDER_CARD_KIND, "sub_action": "batch_abort", "todo_ids": todo_ids, "remote_calendar_event_refs": clean_refs, "owner_open_id": owner_open_id}
     card: dict[str, Any] = {
         "schema": "2.0",
-        "header": {"template": "orange", "title": {"tag": "plain_text", "content": f"小乌龟批量关闭提醒确认（共 {len(todo_ids)} 项）"[:60]}},
+        "header": {"template": "orange", "title": {"tag": "plain_text", "content": f"小乌龟批量关闭提醒确认（共 {total_cnt} 项）"[:60]}},
         "body": {
             "elements": [
                 {"tag": "markdown", "content": "\n".join(["找到以下活跃提醒与日程，点击确认后统一关闭并同步更新日历：", *lines])},
@@ -470,7 +488,7 @@ def build_personal_batch_cancel_confirm_card(
         },
     }
     stamped = stamp_outbound_card_actions(
-        card, data_root=data_root, wid=f"rem_batch_cancel:{hashlib.sha256(','.join(todo_ids).encode('utf-8')).hexdigest()[:12]}",
+        card, data_root=data_root, wid=f"rem_batch_cancel:{hashlib.sha256(','.join([*todo_ids, *(r['calendar_event_id'] for r in clean_refs)]).encode('utf-8')).hexdigest()[:12]}",
         card_kind=PERSONAL_REMINDER_CARD_KIND, authorized_actors=(owner_open_id,), explicit_secret=explicit_secret,
     )
     return enforce_card_byte_limit(stamped, fallback_title="小乌龟关闭提醒确认")
@@ -496,9 +514,17 @@ def _apply_batch_disarm_callback(
             closed += 1
     if closed:
         write_todos_fn(data_root, items)
-    summary = f"已全部关闭 {closed} 项个人提醒并同步日历"
+    rem_refs = _normalize_personal_remote_cal_refs(val.get("remote_calendar_event_refs"))
+    total_closed = closed + len(rem_refs)
+    summary = f"已全部关闭 {total_closed} 项个人提醒与飞书日程"
     patch = build_greyed_out_patch_card(original_title=summary, chosen_label=summary, now_ms=_now_ms(), template="grey")
-    return {"status": "BATCH_CANCELLED", "cancelled_count": closed, "card_patch": patch, "toast": {"type": "success", "content": summary}}
+    return {
+        "status": "BATCH_CANCELLED",
+        "cancelled_count": closed,
+        "remote_calendar_event_refs": [{"calendar_id": r["calendar_id"], "calendar_event_id": r["calendar_event_id"]} for r in rem_refs],
+        "card_patch": patch,
+        "toast": {"type": "success", "content": summary},
+    }
 
 
 def build_personal_reminder_armed_card(

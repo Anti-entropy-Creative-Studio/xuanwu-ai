@@ -157,6 +157,53 @@ def _probe_local_18790_feed(timeout_s: float) -> list[dict[str, str]] | None:
     return None
 
 
+
+_PERSONAL_AIHOT_CARD_CUES: tuple[str, ...] = (
+    "热点卡片", "热榜卡片", "推送热点", "推一下热点", "推个热点", "拉一下热榜",
+    "拉取热点", "看看今天的热点卡片", "今日热点卡", "aihot卡片", "aihot热榜",
+)
+
+
+def has_personal_aihot_card_request(text: str) -> bool:
+    """Return True when the Personal Solo user explicitly asks for an AIHOT :18790 hotspot card."""
+    clean = re.sub(r"\s+", "", str(text or "")).casefold()
+    return any(cue in clean for cue in _PERSONAL_AIHOT_CARD_CUES)
+
+
+def _format_single_personal_aihot_line(idx: int, row: Mapping[str, str]) -> str:
+    title = str(row.get("title") or "今日热点").strip()[:72]
+    url = str(row.get("url") or "").strip()
+    snippet = str(row.get("snippet") or "").strip()[:88]
+    head = f"{idx}. [{title}]({url})" if url.startswith(("https://", "http://")) else f"{idx}. **{title}**"
+    return f"{head}\n   {snippet}" if snippet else head
+
+
+def build_personal_aihot_digest_card(*, limit: int = 5, timeout_s: float = 1.8) -> dict[str, Any]:
+    """Connect to local `127.0.0.1:18790` KKKKhazix/AIHOT container and build a Personal Solo Schema 2.0 card."""
+    cap = max(1, min(int(limit or 5), 8))
+    hits = _probe_local_18790_feed(timeout_s=min(0.8, timeout_s)) or _probe_hn_algolia('', hot_mode=True, timeout_s=max(1.2, timeout_s)) or []
+    selected = hits[:cap]
+    if not selected:
+        return {
+            "schema": "2.0",
+            "header": {"template": "orange", "title": {"tag": "plain_text", "content": "小乌龟今日热点暂未获取到网络数据"}},
+            "body": {
+                "elements": [
+                    {
+                        "tag": "markdown",
+                        "content": "当前暂未获取到在线热榜数据（无需强制安装本地 AIHOT 容器，联网状态下将自动回退公共热榜源）。",
+                    }
+                ]
+            },
+        }
+    lines = [_format_single_personal_aihot_line(i + 1, row) for i, row in enumerate(selected)]
+    return {
+        "schema": "2.0",
+        "header": {"template": "blue", "title": {"tag": "plain_text", "content": f"小乌龟今日热点速递（共 {len(selected)} 条）"}},
+        "body": {"elements": [{"tag": "markdown", "content": "\n\n".join(lines)}]},
+    }
+
+
 def _normalize_feed_rows(rows: Any, *, source_tag: str) -> list[dict[str, str]]:
     if not isinstance(rows, list):
         return []

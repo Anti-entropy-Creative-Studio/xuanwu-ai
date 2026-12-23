@@ -19,6 +19,7 @@ import time
 from types import MappingProxyType
 from typing import Any, Callable, Mapping, MutableMapping
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from xcsoa_runtime.channels.feishu.card_scope_projector import should_allow_feishu_status_card_patch
@@ -857,6 +858,7 @@ def _dispatch_registered_personal_card(
         form_value=form_val,
         hmac_secret=explicit_secret,
     )
+    _maybe_sync_cloud_cancel_after_card(runtime_ctx, res)
     if (not defer_patch) and _should_patch_personal_card(open_mid, res):
         patcher = card_patch_fn or _patch_feishu_card
         patcher(str(runtime_ctx.get("feishu_app_id") or ""), str(runtime_ctx.get("feishu_app_secret") or ""), open_mid, res["card_patch"])
@@ -897,6 +899,69 @@ def handle_personal_card_action(
     return {"toast": {"type": "success", "content": "已收到卡片动作并写入本地账本"}}
 
 
+
+_PERSONAL_L3_CLOUD_MARKERS: tuple[str, ...] = (
+    "L3 履约｜", "[玄武L3", "提醒｜", "小乌龟提醒｜", "每日持续打卡督学契约",
+)
+
+
+def _matches_personal_l3_cloud_orphan(ev: Mapping[str, Any]) -> bool:
+    if str(ev.get("status") or "").strip().lower() == "cancelled":
+        return False
+    blob = f"{ev.get('summary') or ''} {ev.get('description') or ''}"
+    return any(m in blob for m in _PERSONAL_L3_CLOUD_MARKERS)
+
+
+def probe_personal_feishu_cloud_l3_orphans(app_id: str, app_secret: str, *, domain: str = "") -> list[dict[str, str]]:
+    """Best-effort scan of Personal Solo's Feishu primary calendar for residual Xuanwu/Turtle L3 recurring events."""
+    if not (app_id.strip() and app_secret.strip()):
+        return []
+    token = _fetch_tenant_token(app_id, app_secret, domain=domain)
+    if not token:
+        return []
+    base = resolve_feishu_open_base(domain)
+    anchor = int(time.time()) - 86400
+    url = f"{base}/open-apis/calendar/v4/calendars/primary/events?anchor_time={anchor}&page_size=50"
+    code, doc = _http_json_request("GET", url, headers={"Authorization": f"Bearer {token}"}, timeout_s=3.5)
+    items = ((doc.get("data") or {}).get("items") or []) if (code == 200 and isinstance(doc.get("data"), Mapping)) else []
+    return [
+        {"calendar_id": "primary", "calendar_event_id": str(ev.get("event_id") or "").strip(), "summary": str(ev.get("summary") or "飞书云端提醒日程").strip()}
+        for ev in items
+        if isinstance(ev, Mapping) and str(ev.get("event_id") or "").strip() and _matches_personal_l3_cloud_orphan(ev)
+    ]
+
+
+def _maybe_sync_cloud_cancel_after_card(runtime_ctx: Mapping[str, Any], res: Any) -> None:
+    rem_refs = res.get("remote_calendar_event_refs") if isinstance(res, dict) else None
+    if isinstance(rem_refs, list) and rem_refs:
+        res["calendar_cancelled_count"] = delete_personal_feishu_cloud_l3_orphans(
+            str(runtime_ctx.get("feishu_app_id") or ""), str(runtime_ctx.get("feishu_app_secret") or ""),
+            rem_refs, domain=str(runtime_ctx.get("feishu_domain") or ""),
+        )
+
+
+def delete_personal_feishu_cloud_l3_orphans(
+    app_id: str,
+    app_secret: str,
+    refs: Sequence[Mapping[str, Any]],
+    *,
+    domain: str = "",
+) -> int:
+    """Delete confirmed Xuanwu/Turtle cloud orphan events from Personal Solo's Feishu calendar."""
+    valid_refs = [r for r in (refs or ()) if isinstance(r, Mapping) and str(r.get("calendar_event_id") or "").strip()]
+    token = _fetch_tenant_token(app_id, app_secret, domain=domain) if (valid_refs and app_id.strip() and app_secret.strip()) else ""
+    if not token:
+        return 0
+    base = resolve_feishu_open_base(domain)
+    deleted = 0
+    for r in valid_refs:
+        cid = urllib.parse.quote(str(r.get("calendar_id") or "primary").strip(), safe="")
+        eid = urllib.parse.quote(str(r.get("calendar_event_id") or "").strip(), safe="")
+        code, doc = _http_json_request("DELETE", f"{base}/open-apis/calendar/v4/calendars/{cid}/events/{eid}?need_notification=false", headers={"Authorization": f"Bearer {token}"}, timeout_s=4.0)
+        deleted += int(code == 200 and int(doc.get("code", -1)) == 0)
+    return deleted
+
+
 def _handle_solo_schedule_clear_intent(
     runtime_ctx: Mapping[str, Any],
     *,
@@ -908,15 +973,25 @@ def _handle_solo_schedule_clear_intent(
     card_patch_fn: Callable[[str, str, str, Mapping[str, Any]], bool],
     status_card_id: str = "",
 ) -> dict[str, Any]:
+    from xcsoa_runtime.personal_solo_cards_v105 import build_personal_batch_cancel_confirm_card
+
     app_id = str(runtime_ctx["feishu_app_id"])
     app_sec = str(runtime_ctx["feishu_app_secret"])
+    dom = str(runtime_ctx.get("feishu_domain") or "")
     reminders = load_open_personal_reminders(runtime_ctx["data_root"])
+    cloud_orphans = probe_personal_feishu_cloud_l3_orphans(app_id, app_sec, domain=dom)
     outcome = build_batch_clear_obligations_outcome(
         user_text=user_text,
         task_ctx={"issuer_open_id": sender_open_id, "member_id": "mem_owner"},
         studio_roster=list(runtime_ctx.get("studio_roster") or ()),
         local_reminders=reminders,
     )
+    if int(outcome.get("matched_count") or 0) == 0 and cloud_orphans:
+        p_card = build_personal_batch_cancel_confirm_card(
+            data_root=runtime_ctx["data_root"], matched_items=[], owner_open_id=sender_open_id,
+            explicit_secret=str(runtime_ctx.get("pref_hmac_secret") or ""), remote_calendar_event_refs=cloud_orphans,
+        )
+        outcome = dict(outcome, matched_count=len(cloud_orphans), confirm_card=p_card, answer="已检索到飞书云端活跃提醒日程，请点击下方卡片确认关闭：")
     if int(outcome.get("matched_count") or 0) > 0 and isinstance(outcome.get("confirm_card"), dict):
         stamped = stamp_outbound_card_actions(
             outcome["confirm_card"],
@@ -974,6 +1049,11 @@ def _try_dispatch_solo_card_shortcut(
             runtime_ctx, sender_open_id=sender_open_id, message_id=message_id, user_text=user_text,
             reply_fn=reply_fn, card_reply_fn=card_reply_fn, card_patch_fn=card_patch_fn,
         )
+    from xcsoa_runtime.personal_solo_steward_and_tools import build_personal_aihot_digest_card, has_personal_aihot_card_request
+    if has_personal_aihot_card_request(user_text):
+        hcard = build_personal_aihot_digest_card(limit=5)
+        mid = card_reply_fn(str(runtime_ctx["feishu_app_id"]), str(runtime_ctx["feishu_app_secret"]), message_id, hcard)
+        return {"ok": bool(mid), "card_kind": "AIHOT_DIGEST", "card_message_id": mid}
     return None
 
 

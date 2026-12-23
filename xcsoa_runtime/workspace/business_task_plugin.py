@@ -873,7 +873,7 @@ def build_batch_clear_obligations_outcome(
     task_ctx: dict[str, Any] | None = None,
     studio_roster: list[dict[str, Any]] | None = None,
     kernel: Any = None,
-    local_reminders: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+    local_reminders: list[dict[str, Any]] | tuple[dict[str, Any], ...] | None = None,
 ) -> dict[str, Any]:
     """Resolve 1..N target members, query active cancellable obligations, and build 0-hit text or Schema 2.0 confirm card."""
     from xcsoa_runtime.channels.feishu.unified_choice_card import build_l3_batch_cancel_confirm_card

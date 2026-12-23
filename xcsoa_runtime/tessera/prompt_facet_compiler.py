@@ -342,7 +342,9 @@ def derive_prompt_signals_from_projection(
     )
     roster = proj.get("studio_roster") if isinstance(proj.get("studio_roster"), list) else []
     has_p2p_targets = any(isinstance(m, dict) and m.get("p2p_reachable") for m in roster)
-    card_affordance = bool(has_task_ctx or has_p2p_targets or has_non_img_att)
+    from xcsoa_runtime.tessera.grammar_manifest import has_explicit_user_card_command
+    user_txt_joined = "\n".join(str(x.get("content") or x.get("text") or "") for x in (proj.get("inputs") or ()) if isinstance(x, dict))
+    card_affordance = bool(has_task_ctx or has_p2p_targets or has_non_img_att or has_explicit_user_card_command(user_txt_joined))
 
     observations = [ob for ob in (proj.get("observations") or ()) if isinstance(ob, dict)]
     mounted_count = 0

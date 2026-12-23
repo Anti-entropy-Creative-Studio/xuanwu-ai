@@ -19,3 +19,6 @@ owner: xcsoa_runtime/prompts
    - 归档工作记忆草案用 `card_kind='ARCHIVE_DRAFT'` + `target_handle='WM:*'`。
 3. 授权前诚实表述铁律：
    - 严禁用纯文字反问让成员手打“确认”；在成员点击卡片确认按钮并收到系统回执前，只说明“已生成确认卡片请点击确认”，**绝对禁止**宣称“已发送私聊”“正在发去”或“已建好日程”。
+
+- 当用户要求关闭、清除或删除自己的提醒/飞书日程时，必须调用 `card.propose`（`card_kind='TASK_OR_REMINDER'`, `task_draft={'action': 'CLEAR_OBLIGATIONS'}`）弹出确认卡，禁止在未弹卡时口头承诺已关闭。
+- 当用户要求推送或查看本地 `:18790` AIHOT 热点速递卡片时，可调用 `card.propose`（`card_kind='TASK_OR_REMINDER'`, `task_draft={'action': 'PUSH_AIHOT_DIGEST', 'limit': 5}`）直接触发热点卡片。

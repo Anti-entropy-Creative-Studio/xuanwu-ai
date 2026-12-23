@@ -1140,6 +1140,8 @@ def _handle_p2p_message(
     delete_fn: Callable[..., bool] | None = None,
     now_ms: int | None = None,
 ) -> dict[str, Any]:
+    from xcsoa_runtime.personal_solo_hot_reload import maybe_hot_reload_personal_solo_runtime
+    maybe_hot_reload_personal_solo_runtime(runtime_ctx.get("data_root"))
     verdict = auth.authorize_event(event_type="im.message.receive_v1", chat_type=chat_type, sender_open_id=sender_open_id)
     if not verdict.get("allowed"):
         return {"ok": False, "reason": verdict.get("reason", "DENIED")}
@@ -1172,6 +1174,37 @@ def _handle_p2p_message(
         )
 
 
+
+_UNBACKED_CANCEL_LIE_RE = re.compile(
+    r"(?:这就|现在|马上|立刻|已经|已)?(?:帮|替|为)?(?:你|\u60a8)?(?:把)?[^。！？!\n]{0,20}(?:提醒|日程)[^。！？!\n]{0,12}(?:全部)?(?:关掉|关闭|清除|删掉|删除|取消)|(?:两件事|这几件事)(?:一起|一并)办"
+)
+
+
+def _maybe_recover_unbacked_personal_cancel_card(
+    reply_text: str,
+    turn_state: Any,
+    runtime_ctx: Mapping[str, Any],
+    owner_open_id: str,
+) -> str:
+    if not isinstance(turn_state, dict) or isinstance(turn_state.get("reminder_card"), dict):
+        return reply_text
+    if not _UNBACKED_CANCEL_LIE_RE.search(str(reply_text or "")):
+        return reply_text
+    from xcsoa_runtime.personal_solo_cards_v105 import build_personal_batch_cancel_confirm_card
+    from xcsoa_runtime.personal_solo_router_and_cards import load_open_personal_reminders
+
+    rems = load_open_personal_reminders(runtime_ctx.get("data_root", "."))
+    if not rems:
+        return "当前没有查到待关闭的活跃个人提醒或日程，无需重复关闭。"
+    turn_state["reminder_card"] = build_personal_batch_cancel_confirm_card(
+        data_root=runtime_ctx.get("data_root", "."),
+        matched_items=rems,
+        owner_open_id=owner_open_id,
+        explicit_secret=str(runtime_ctx.get("pref_hmac_secret") or ""),
+    )
+    return "已查到待关闭的活跃个人提醒，请点击下方卡片确认后统一关闭："
+
+
 def _deliver_final_response(
     runtime_ctx: Mapping[str, Any],
     *,
@@ -1202,6 +1235,7 @@ def _deliver_final_response(
         )
         if ro is not None:
             return ro
+    reply_text = _maybe_recover_unbacked_personal_cancel_card(reply_text, turn_state, runtime_ctx, owner_open_id)
     use_card = should_deliver_interactive_card(reply_text, model_role=effective_role, used_tools=bool(used_tools))
     terminal_card = select_turtle_terminal_card(
         reply_text, turn_state=turn_state, used_tools=used_tools, use_card=use_card,
@@ -1426,11 +1460,16 @@ def _serve_feishu_long_connection(ctx: Mapping[str, Any]) -> int:
     auth = PersonalSoloAuthAdapter(data_root=dirs["data"])
     auth.vault.ensure_layout()
     stop_ev = threading.Event()
+    from xcsoa_runtime.personal_solo_hot_reload import maybe_hot_reload_personal_solo_runtime, prime_personal_solo_hot_reload_baseline
+    prime_personal_solo_hot_reload_baseline(dirs["data"])
     signal.signal(signal.SIGTERM, lambda *_: stop_ev.set())
     signal.signal(signal.SIGINT, lambda *_: stop_ev.set())
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, lambda *_: maybe_hot_reload_personal_solo_runtime(dirs["data"], force=True))
     gen_id = f"gen-{os.getpid()}-{_now_ms()}"
     base_meta = {
         "generation_id": gen_id,
+        "hot_reload_capable": True,
         "started_at_ms": _now_ms(),
         "feishu_app_id": ctx["feishu_app_id"],
         "fast_model": ctx["dual_slots"]["FAST"]["model"],
@@ -1574,6 +1613,8 @@ def _run_5s_heartbeat_proactive_tasks(runtime_ctx: Mapping[str, Any], ledger: Pe
 
 
 def _safe_heartbeat_tick(status_file: Path, base_meta: Mapping[str, Any], runtime_ctx: Mapping[str, Any] | None, ledger: PersonalSoloLedgerStore | None) -> None:
+    from xcsoa_runtime.personal_solo_hot_reload import maybe_hot_reload_personal_solo_runtime
+    maybe_hot_reload_personal_solo_runtime((runtime_ctx or {}).get("data_root"))
     try:
         _write_status_file(status_file, "CONNECTED", _merge_preserved_outbound_fields(status_file, base_meta))
     except OSError:

@@ -290,7 +290,18 @@ class FeishuReplyTransport:
         from workers.feishu_attachment import ClientRequestNotIssued
         if operation == 'SHARED_CALENDAR_CREATE':
             return ('post', 'https://open.feishu.cn/open-apis/calendar/v4/calendars')
-        cal_ops = {'SHARED_CALENDAR_PATCH': ('patch', ''), 'CALENDAR_ACL_CREATE': ('post', '/acls'), 'CALENDAR_CREATE': ('post', '/events'), 'CALENDAR_INVITE': ('post', '/events/{eid}/attendees'), 'CALENDAR_RESCHEDULE': ('patch', '/events/{eid}'), 'CALENDAR_CANCEL': ('delete', '/events/{eid}')}
+        cal_ops = {
+            'SHARED_CALENDAR_PATCH': ('patch', ''),
+            'CALENDAR_ACL_CREATE': ('post', '/acls'),
+            'CALENDAR_CREATE': ('post', '/events'),
+            'CALENDAR_EVENTS_LIST': ('get', '/events'),
+            'CALENDAR_EVENT_GET': ('get', '/events/{eid}'),
+            'CALENDAR_EVENT_ATTENDEES_LIST': ('get', '/events/{eid}/attendees'),
+            'CALENDAR_EVENT_ATTENDEES_BATCH_DELETE': ('post', '/events/{eid}/attendees/batch_delete'),
+            'CALENDAR_INVITE': ('post', '/events/{eid}/attendees'),
+            'CALENDAR_RESCHEDULE': ('patch', '/events/{eid}'),
+            'CALENDAR_CANCEL': ('delete', '/events/{eid}'),
+        }
         if operation in cal_ops:
             calendar_id = request.get('calendar_id')
             if not isinstance(calendar_id, str) or not re.fullmatch('[A-Za-z0-9._@-]{1,255}', calendar_id):
@@ -369,7 +380,7 @@ class FeishuReplyTransport:
                 raise ClientRequestUncertain(type(exc).__name__) from None
             finally:
                 self._mark_http_used()
-        if operation == 'CALENDAR_CANCEL':
+        if operation == 'CALENDAR_CANCEL' or (verb in ('get', 'delete') and 'body' not in request):
             return post(headers=headers, params=dict(request.get('query', {})), timeout=timeout, allow_redirects=False)
         if operation == 'UPLOAD':
             upload_fields = dict(request['fields'])
@@ -378,6 +389,15 @@ class FeishuReplyTransport:
             with BytesIO(request['file_bytes']) as stream:
                 return post(headers=headers, data=upload_fields, files={'file': (upload_fields['file_name'], stream, 'application/octet-stream')}, timeout=timeout, allow_redirects=False)
         return post(headers=headers, params=dict(request.get('query', {})), json=dict(request['body']), timeout=timeout, allow_redirects=False)
+
+    def _resolve_status_or_foreground_wait(self, runtime, processing):
+        loop = runtime.controller.execution_loop
+        if processing is None:
+            return loop.wait_native
+        cur_tid = __import__("threading").get_ident()
+        if getattr(loop, "_owner", None) == cur_tid:
+            return partial(loop.wait_native, worker=self._status_io_pool())
+        return None
 
     def send_registered_text(self, *, outbox, token, runtime, work_id, answer, payload, io_lock, clarification=False):
         """Use the original M11 attempt and address the actual inbound message."""
@@ -399,7 +419,7 @@ class FeishuReplyTransport:
                     from xcsoa_runtime.workspace.adaptive_delivery import is_initial_terminal_status_stage, registered_status_card
                     _allow_init_term = processing.get('operation') == 'CREATE_REPLY' and is_initial_terminal_status_stage(processing.get('stage'))
                     expected['processing_card'] = registered_status_card(runtime, outbox, ctx, work_id, processing['stage'], allow_initial_terminal=_allow_init_term)
-            wait = partial(runtime.controller.execution_loop.wait_native, worker=self._status_io_pool()) if processing is not None else runtime.controller.execution_loop.wait_native
+            wait = self._resolve_status_or_foreground_wait(runtime, processing)
             candidate = payload.get('candidate')
             if candidate is not None:
                 expected.update(candidate=candidate, stop=payload['stop'], checkpoint=payload['checkpoint'])

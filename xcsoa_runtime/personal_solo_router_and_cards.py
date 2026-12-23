@@ -1350,7 +1350,26 @@ def _exec_feishu_react(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[
     return {"ok": True, "tool": "personal_feishu_react", "emoji_type": emoji_type, "reply_mode": reply_mode}
 
 
+def _try_stage_personal_aihot_card_from_args(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[str, Any] | None:
+    from xcsoa_runtime.personal_solo_steward_and_tools import build_personal_aihot_digest_card
+    from xcsoa_runtime.tessera.grammar_manifest import is_aihot_digest_push_action
+
+    act = str(args.get("action") or (args.get("task_draft") or {}).get("action") if isinstance(args.get("task_draft"), Mapping) else args.get("action") or "").strip()
+    ck = str(args.get("card_kind") or "").strip().upper()
+    if not (is_aihot_digest_push_action(act) or ck == "AIHOT_DIGEST"):
+        return None
+    lim = int(args.get("limit") or 5) if str(args.get("limit") or "").isdigit() else 5
+    card = build_personal_aihot_digest_card(limit=lim)
+    tstate = ctx.get("turn_state")
+    if isinstance(tstate, dict):
+        tstate["aihot_card"] = card
+    return {"ok": True, "tool": "personal_card_propose", "action": "PUSH_AIHOT_DIGEST", "card_staged": True}
+
+
 def _exec_card_propose(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[str, Any]:
+    aihot_res = _try_stage_personal_aihot_card_from_args(args, ctx)
+    if aihot_res is not None:
+        return aihot_res
     prompt = str(args.get("prompt") or "请选择接下来怎么继续：").strip()
     raw_opts = args.get("options")
     opts = [str(x).strip() for x in (raw_opts if isinstance(raw_opts, list) else ()) if str(x).strip()]
@@ -1694,6 +1713,7 @@ def _dispatch_batch_cancel_via_kernel_or_local(
             "obligation_ids": list(action_val.get("obligation_ids") or ()),
             "draft_ids": list(action_val.get("draft_ids") or ()),
             "reminder_ids": rem_ids,
+            "remote_calendar_event_refs": list(action_val.get("remote_calendar_event_refs") or ()),
             "reminder_cancel_fn": lambda rid: cancel_local_personal_reminder(data_root, rid),
         }
         res = eff_kernel.handle_card_action(click)

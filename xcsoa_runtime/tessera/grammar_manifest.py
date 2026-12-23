@@ -214,3 +214,23 @@ def has_topic_resume_query_cue(text: Any) -> bool:
 def has_self_cancel_scope_cue(text: Any) -> bool:
     """Return True when utterance explicitly scopes schedule/reminder cancellation to speaker self."""
     return _clear_match("self_scope_regex", text)
+
+
+_AIHOT_DIGEST_PUSH_ACTIONS: frozenset[str] = frozenset({
+    "PUSH_AIHOT_DIGEST", "AIHOT_DIGEST", "FETCH_AIHOT_HOTSPOTS", "PUSH_HOTSPOT_CARD",
+})
+
+
+def is_aihot_digest_push_action(action: Any) -> bool:
+    """Return True when `action` requests immediate `:18790` AIHOT Schema 2.0 hotspot card dispatch."""
+    return str(action or "").strip().upper() in _AIHOT_DIGEST_PUSH_ACTIONS
+
+
+def has_action_card_affordance_cue(text: Any) -> bool:
+    """Return True when utterance mentions any side-effecting card action so `08_action_cards` facet is guaranteed."""
+    return match_steward_grammar_cues("card_action_affordance_cues", text)
+
+
+def has_explicit_user_card_command(text: Any) -> bool:
+    """Return True when authenticated user's own utterance asks for a confirmation-gated card action."""
+    return has_current_turn_cancel_anchor(text) or has_action_card_affordance_cue(text)
