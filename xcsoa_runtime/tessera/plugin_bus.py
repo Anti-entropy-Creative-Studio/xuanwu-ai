@@ -683,7 +683,7 @@ class ToolBatchExecutor:
         wrev: int = 1,
         obs_refs: list[str] | None = None,
     ) -> dict[str, Any] | None:
-        from xcsoa_runtime.workspace.triage_desk_protocol import normalize_feishu_reaction_emoji
+        from xcsoa_runtime.channels.feishu.feishu_emoji_catalog import normalize_official_feishu_emoji as normalize_feishu_reaction_emoji
         raw_json = cls.try_execute_memory_and_react_batch(
             raw_tcs,
             msg_text=content_markdown,

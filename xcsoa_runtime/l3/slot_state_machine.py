@@ -347,6 +347,23 @@ class RosterSlotBinder:
         hits.sort(key=lambda item: (item[0], item[1]))
         return self._dedup_records_ordered([item[2] for item in hits])
 
+    @staticmethod
+    def _normalize_raw_assignee_seq(raw_assignees: Any) -> list[str]:
+        if isinstance(raw_assignees, str):
+            return [raw_assignees]
+        if isinstance(raw_assignees, (list, tuple, set)):
+            return [str(x or "") for x in raw_assignees]
+        return []
+
+    @classmethod
+    def _has_self_assignee_token(cls, user_text: str, raw_assignees: Any) -> bool:
+        from xcsoa_runtime.tessera.grammar_manifest import has_self_cancel_scope_cue
+
+        self_tokens = {"self", "me", "issuer", "我", "我的", "个人", "个人的", "我个人", "本人", "自己"}
+        seq = cls._normalize_raw_assignee_seq(raw_assignees)
+        has_raw_self = any(x.strip().casefold() in self_tokens for x in seq)
+        return has_raw_self or has_self_cancel_scope_cue(user_text)
+
     def bind_all_mentioned(
         self,
         user_text: str,
@@ -356,16 +373,17 @@ class RosterSlotBinder:
         issuer_open_id: str = "",
         default_owner_if_solo: bool = True,
     ) -> list[MemberSlotRecord]:
-        """Resolve 1..N target members mentioned in a single command (defaults to owner in solo mode)."""
+        """Resolve 1..N target members mentioned in a single command (supports first-person speaker self-scope in multi-member studios)."""
         merged = self._dedup_records_ordered(
             [*self._collect_explicit_assignees(raw_assignees), *self._scan_text_mentioned_records(user_text)]
         )
         if merged:
             return merged
-        if default_owner_if_solo and self.is_single_member_issuer(issuer_member_id, issuer_open_id):
-            iss = self.resolve_issuer(issuer_member_id, issuer_open_id)
-            return [iss] if iss is not None else []
-        return []
+        should_bind_self = self._has_self_assignee_token(user_text, raw_assignees) or (
+            default_owner_if_solo and self.is_single_member_issuer(issuer_member_id, issuer_open_id)
+        )
+        iss = self.resolve_issuer(issuer_member_id, issuer_open_id) if should_bind_self else None
+        return [iss] if iss is not None else []
 
 
 def _topic_discriminator(playbook_id: str, slot_topic: str) -> str:

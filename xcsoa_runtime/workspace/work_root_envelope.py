@@ -94,6 +94,9 @@ PERSONAL_ONLY_CARD_KINDS: frozenset[str] = frozenset({
 SHARED_CARD_KINDS: frozenset[str] = frozenset({
     "REDELIVER_FILE",
     "TASK_OR_REMINDER",
+    "CANCEL_OBLIGATIONS",
+    "ARCHIVE_DRAFT",
+    "CLARIFY_CHOICE",
     "DISAMBIGUATION",
     "CHECKIN",
     "REPORT",
@@ -576,9 +579,21 @@ def _check_sub_op_toolbox_unlock(env: WorkRootEnvelope, arguments: Mapping[str, 
     return True, "", ""
 
 
+def _effective_hot_allowed_card_kinds(env: WorkRootEnvelope) -> frozenset[str]:
+    from xcsoa_runtime.channels.feishu.hot_reload_permissions import load_hot_card_kind_allowlist
+
+    base = set(env.tool_mask.allowed_card_kinds)
+    if not base:
+        return frozenset()
+    hot_shared = load_hot_card_kind_allowlist("shared")
+    is_p2p = "PERSONAL" in env.scope_class or "P2P" in env.scope_class
+    hot_personal = load_hot_card_kind_allowlist("personal_only") if is_p2p else frozenset()
+    return frozenset(base | hot_shared | hot_personal)
+
+
 def _check_sub_op_card_propose(env: WorkRootEnvelope, arguments: Mapping[str, Any]) -> tuple[bool, str, str]:
     ckind = str(arguments.get("card_kind") or arguments.get("card_type") or "").strip().upper()
-    if ckind and ckind not in env.tool_mask.allowed_card_kinds:
+    if ckind and ckind not in _effective_hot_allowed_card_kinds(env):
         return False, "ROOT_CARD_KIND_LOCKED", f"卡片类型 {ckind} 未获当前作用域 {env.scope_class} 根权限授权。"
     return True, "", ""
 

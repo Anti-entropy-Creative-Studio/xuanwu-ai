@@ -1232,6 +1232,45 @@ def _handle_propose_reminder_action(
     return trigger, confirm_card
 
 
+
+
+def _match_cancellable_personal_todos(items: list[dict[str, Any]], target_id: str, title: str) -> list[dict[str, Any]]:
+    active_states = {"OPEN", "ARMED", "PENDING_CONFIRM", "PROPOSED"}
+    live = [it for it in items if str(it.get("status") or "").upper() in active_states]
+    if not target_id and not title:
+        return live
+    t_cf = title.casefold()
+    return [
+        it for it in live
+        if (target_id and str(it.get("id") or "") == target_id)
+        or (t_cf and t_cf in str(it.get("title") or "").casefold())
+    ]
+
+
+def _stage_personal_cancel_confirm_card(
+    data_root: Path,
+    items: list[dict[str, Any]],
+    target_id: str,
+    title: str,
+    ctx: Mapping[str, Any],
+) -> tuple[dict[str, Any] | None, bool]:
+    from xcsoa_runtime.personal_solo_cards_v105 import build_personal_batch_cancel_confirm_card
+
+    matched = _match_cancellable_personal_todos(items, target_id, title)
+    if not matched:
+        return {"kind": "NO_ACTIVE_REMINDERS_TO_CANCEL", "matched_count": 0}, False
+    card = build_personal_batch_cancel_confirm_card(
+        data_root=data_root,
+        matched_items=matched,
+        owner_open_id=str(ctx.get("owner_open_id") or "ou_owner_01"),
+        explicit_secret=str(ctx.get("pref_hmac_secret") or ""),
+    )
+    tstate = ctx.get("turn_state")
+    if isinstance(tstate, dict):
+        tstate["reminder_card"] = card
+    return {"kind": "PERSONAL_CANCEL_CONFIRM_STAGED", "matched_count": len(matched)}, True
+
+
 def _apply_todo_mutation_action(
     action: str,
     data_root: Path,
@@ -1252,10 +1291,12 @@ def _apply_todo_mutation_action(
         items.append(new_item)
         _write_personal_todos_atomic_0600(data_root, items)
         return trig, False
-    status_map = {"complete": "COMPLETED", "done": "COMPLETED", "cancel": "CANCELLED"}
+    if action in ("cancel", "clear", "propose_cancel"):
+        return _stage_personal_cancel_confirm_card(data_root, items, target_id, title, ctx)
+    status_map = {"complete": "COMPLETED", "done": "COMPLETED"}
     if action in status_map and _mutate_personal_todo_status(items, target_id, title, status_map[action]):
         _write_personal_todos_atomic_0600(data_root, items)
-        ev = _notify_steward_task_completed_best_effort(data_root, ctx, title, target_id) if status_map[action] == "COMPLETED" else None
+        ev = _notify_steward_task_completed_best_effort(data_root, ctx, title, target_id)
         return ev, False
     return None, False
 
@@ -1298,8 +1339,9 @@ _REACTION_EMOJI_MAP: Mapping[str, str] = MappingProxyType({
 
 
 def _exec_feishu_react(args: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict[str, Any]:
-    raw_em = str(args.get("emoji_type") or "OK").strip().upper()
-    emoji_type = _REACTION_EMOJI_MAP.get(raw_em, "OK")
+    from xcsoa_runtime.channels.feishu.feishu_emoji_catalog import normalize_official_feishu_emoji
+
+    emoji_type = normalize_official_feishu_emoji(args.get("emoji_type"), data_root=ctx.get("data_root"))
     raw_mode = str(args.get("reply_mode") or "REACT_ONLY").strip().upper()
     reply_mode = "REACT_AND_REPLY" if raw_mode == "REACT_AND_REPLY" else "REACT_ONLY"
     tstate = ctx.get("turn_state")

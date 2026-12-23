@@ -438,6 +438,69 @@ def build_personal_reminder_confirm_card(
     return enforce_card_byte_limit(stamped, fallback_title="小乌龟提醒确认")
 
 
+
+def build_personal_batch_cancel_confirm_card(
+    *,
+    data_root: Path | str,
+    matched_items: list[dict[str, Any]],
+    owner_open_id: str = "ou_owner_01",
+    explicit_secret: str = "",
+) -> dict[str, Any]:
+    """Build signed Schema 2.0 confirmation card before cancelling 1..N personal reminders (UM04 compliant)."""
+    import hashlib
+
+    todo_ids = [str(it.get("id") or "").strip() for it in matched_items if str(it.get("id") or "").strip()]
+    lines = [
+        f"{idx}. **{sanitize_human_surface_text(str(it.get('title') or '个人提醒'))[:36]}** ｜ {sanitize_human_surface_text(str(it.get('remind_at_local') or '待办'))[:32]}"
+        for idx, it in enumerate(matched_items[:12], 1)
+    ]
+    confirm_val = {"kind": PERSONAL_REMINDER_CARD_KIND, "sub_action": "batch_disarm", "todo_ids": todo_ids, "owner_open_id": owner_open_id}
+    abort_val = {"kind": PERSONAL_REMINDER_CARD_KIND, "sub_action": "batch_abort", "todo_ids": todo_ids, "owner_open_id": owner_open_id}
+    card: dict[str, Any] = {
+        "schema": "2.0",
+        "header": {"template": "orange", "title": {"tag": "plain_text", "content": f"小乌龟批量关闭提醒确认（共 {len(todo_ids)} 项）"[:60]}},
+        "body": {
+            "elements": [
+                {"tag": "markdown", "content": "\n".join(["找到以下活跃提醒与日程，点击确认后统一关闭并同步更新日历：", *lines])},
+                _button_column_row([
+                    _callback_button("确认全部关闭", confirm_val, primary=True),
+                    _callback_button("暂不关闭", abort_val, primary=False),
+                ]),
+            ]
+        },
+    }
+    stamped = stamp_outbound_card_actions(
+        card, data_root=data_root, wid=f"rem_batch_cancel:{hashlib.sha256(','.join(todo_ids).encode('utf-8')).hexdigest()[:12]}",
+        card_kind=PERSONAL_REMINDER_CARD_KIND, authorized_actors=(owner_open_id,), explicit_secret=explicit_secret,
+    )
+    return enforce_card_byte_limit(stamped, fallback_title="小乌龟关闭提醒确认")
+
+
+def _apply_batch_disarm_callback(
+    data_root: Path | str,
+    val: Mapping[str, Any],
+    load_todos_fn: Any,
+    write_todos_fn: Any,
+) -> dict[str, Any]:
+    sub = str(val.get("sub_action") or "").strip().lower()
+    raw_ids = val.get("todo_ids")
+    target_set = {str(x).strip() for x in (raw_ids if isinstance(raw_ids, list) else ()) if str(x).strip()}
+    if sub == "batch_abort":
+        patch = build_greyed_out_patch_card(original_title="已暂不关闭个人提醒", chosen_label="保持现有提醒不变", now_ms=_now_ms(), template="grey")
+        return {"status": "ABORTED", "card_patch": patch, "toast": {"type": "info", "content": "已保留现有提醒"}}
+    items = load_todos_fn(data_root)
+    closed = 0
+    for it in items:
+        if str(it.get("id") or "").strip() in target_set and str(it.get("status") or "").upper() != "CANCELLED":
+            it["status"] = "CANCELLED"
+            closed += 1
+    if closed:
+        write_todos_fn(data_root, items)
+    summary = f"已全部关闭 {closed} 项个人提醒并同步日历"
+    patch = build_greyed_out_patch_card(original_title=summary, chosen_label=summary, now_ms=_now_ms(), template="grey")
+    return {"status": "BATCH_CANCELLED", "cancelled_count": closed, "card_patch": patch, "toast": {"type": "success", "content": summary}}
+
+
 def build_personal_reminder_armed_card(
     *,
     data_root: Path | str,
@@ -881,6 +944,8 @@ def _handle_reminder_card_callback(
     explicit_secret: str = "",
 ) -> dict[str, Any]:
     sub = str(val.get("sub_action") or "arm").strip()
+    if sub in ("batch_disarm", "batch_abort"):
+        return _apply_batch_disarm_callback(data_root, val, load_todos_fn, write_todos_fn)
     tid = str(val.get("todo_id") or "").strip()
     oid = str(val.get("owner_open_id") or "ou_owner_01")
     items = load_todos_fn(data_root)
@@ -900,7 +965,7 @@ def _handle_reminder_card_callback(
             now_ms=_now_ms(),
             template={True: "green", False: "grey"}[sub == "complete"],
         )
-    return {"status": new_st, "todo_id": tid, "toast": {"type": "success" if sub in ("arm", "complete") else "info", "content": toast_msg}, "card_patch": patch}
+    return {"status": new_st, "todo_id": tid, "toast": {"type": {True: "success", False: "info"}[sub in ("arm", "complete")], "content": toast_msg}, "card_patch": patch}
 
 
 def _handle_memory_receipt_callback(

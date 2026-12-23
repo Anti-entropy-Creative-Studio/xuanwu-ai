@@ -683,7 +683,8 @@ def _adapt_plan_map(ctx: DualTrackNormalizeContext) -> dict[str, Any]:
 
 
 def _adapt_feishu_react(ctx: DualTrackNormalizeContext) -> dict[str, Any]:
-    emoji = ctx.helpers["normalize_feishu_reaction_emoji"](ctx.args.get("emoji_type"))
+    from xcsoa_runtime.channels.feishu.feishu_emoji_catalog import normalize_official_feishu_emoji
+    emoji = normalize_official_feishu_emoji(ctx.args.get("emoji_type"))
     raw_mode = str(ctx.args.get("reply_mode") or "").strip().upper()
     inline_reply = str(ctx.args.get("reply_text") or ctx.md or "").strip()
     if raw_mode == "REACT_AND_REPLY" and inline_reply:

@@ -767,9 +767,12 @@ def synthesize_dynamic_personal_meals_and_recipes(
 
 
 def build_foreground_steward_and_cadence_clues(user_text: str, data_root: str | Path) -> list[str]:
-    """Inject dynamic zero-hardcoding meal, full recipe & 3-day menu context into `recalled_clues` (0-byte prefix drift)."""
+    """Inject dynamic zero-hardcoding meal/recipe context & 182-emoji scene attention sheet into `recalled_clues` (0-byte prefix drift)."""
+    from xcsoa_runtime.channels.feishu.feishu_emoji_catalog import build_scene_driven_emoji_attention_sheet
+
+    emoji_sheet = build_scene_driven_emoji_attention_sheet()
     if not has_meal_recommendation_cue(user_text):
-        return []
+        return [emoji_sheet]
     root = Path(str(data_root)).expanduser()
     mem_lines = _read_user_diet_and_memory_lines(root)
     recent_3d = load_recent_3day_meals(root)
@@ -780,7 +783,8 @@ def build_foreground_steward_and_cadence_clues(user_text: str, data_root: str | 
     return [
         f"[动态食谱与三天菜单规程] 用户记忆偏好：{pref_txt}。{dedup_txt}"
         f"若用户询问做法或食谱，请给出具体菜名、主辅料克重、分步火候做法；若敲定今日餐食或开启三天菜单，请调用 personal_card_propose 生成具体菜名按钮卡。\n"
-        f"{recipe_facet}\n{cadence_facet}".strip()
+        f"{recipe_facet}\n{cadence_facet}".strip(),
+        emoji_sheet,
     ]
 
 

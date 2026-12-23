@@ -6,19 +6,26 @@ import pathlib
 import re
 from typing import Any
 
-_GRAMMAR_CACHE: tuple[int, dict[str, Any], dict[str, re.Pattern[str]]] | None = None
+import os
+
+_GRAMMAR_CACHE: tuple[tuple[str, int, int], dict[str, Any], dict[str, re.Pattern[str]]] | None = None
 
 
 def _default_manifest_path() -> pathlib.Path:
+    override = str(os.environ.get("XUANWU_GRAMMAR_OVERRIDE_JSON") or "").strip()
+    over_path = pathlib.Path(override).expanduser() if override else None
+    if over_path is not None and over_path.is_file():
+        return over_path
     return pathlib.Path(__file__).resolve().parents[1] / "prompts" / "linguistic_and_time_grammars_v2.json"
 
 
 def load_grammar_manifest(path: pathlib.Path | None = None) -> tuple[dict[str, Any], dict[str, re.Pattern[str]]]:
-    """Load declarative UTF-8 JSON grammar tables and compile named regexes with mtime invalidation."""
+    """Load declarative UTF-8 JSON grammar tables and compile named regexes with (path, mtime_ns, size) hot-reload."""
     global _GRAMMAR_CACHE
     target = path or _default_manifest_path()
-    mtime_ns = target.stat().st_mtime_ns
-    if path is None and _GRAMMAR_CACHE is not None and _GRAMMAR_CACHE[0] == mtime_ns:
+    st = target.stat()
+    sig = (str(target), int(st.st_mtime_ns), int(st.st_size))
+    if path is None and _GRAMMAR_CACHE is not None and _GRAMMAR_CACHE[0] == sig:
         return _GRAMMAR_CACHE[1], _GRAMMAR_CACHE[2]
 
     raw = json.loads(target.read_text(encoding="utf-8"))
@@ -30,7 +37,7 @@ def load_grammar_manifest(path: pathlib.Path | None = None) -> tuple[dict[str, A
             if key.endswith("_regex") and isinstance(val, str):
                 compiled[f"{section_name}.{key}"] = re.compile(val, re.IGNORECASE)
     if path is None:
-        _GRAMMAR_CACHE = (mtime_ns, raw, compiled)
+        _GRAMMAR_CACHE = (sig, raw, compiled)
     return raw, compiled
 
 
@@ -202,3 +209,8 @@ def has_recipe_or_menu_query_cue(text: Any) -> bool:
 def has_topic_resume_query_cue(text: Any) -> bool:
     """Declarative cue check for natural-language previous Work/Epoch resumption requests."""
     return match_steward_grammar_cues("topic_resume_query_cues", text)
+
+
+def has_self_cancel_scope_cue(text: Any) -> bool:
+    """Return True when utterance explicitly scopes schedule/reminder cancellation to speaker self."""
+    return _clear_match("self_scope_regex", text)

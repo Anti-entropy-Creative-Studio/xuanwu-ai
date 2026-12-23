@@ -1,0 +1,90 @@
+{
+  "schema": "XUANWU_RUNTIME_PERMISSIONS_AND_CARDS_V1",
+  "version": "2026.12.23-r6",
+  "hot_reload": {
+    "mechanism": "stat_mtime_ns_and_size_zero_restart",
+    "override_env": "XUANWU_RUNTIME_PERMISSIONS_OVERRIDE",
+    "default_override_relpath": "config/runtime_permissions_override.json",
+    "preserves_slot0_26959b_kv_cache": true
+  },
+  "shared_card_kinds": [
+    "REDELIVER_FILE",
+    "TASK_OR_REMINDER",
+    "CANCEL_OBLIGATIONS",
+    "ARCHIVE_DRAFT",
+    "CLARIFY_CHOICE",
+    "DISAMBIGUATION",
+    "CHECKIN",
+    "REPORT",
+    "PLAN_APPROVAL",
+    "GENERIC"
+  ],
+  "personal_only_card_kinds": [
+    "PERSONAL_PREFERENCES_FORM",
+    "PERSONAL_PREF_UPDATE"
+  ],
+  "card_audience_choreography": {
+    "p2p": {
+      "reply_in_thread": false,
+      "mask_private_titles": false,
+      "require_m03_epoch_binding": true,
+      "allow_personal_vault_clues": true
+    },
+    "group": {
+      "reply_in_thread": true,
+      "mask_private_titles": true,
+      "require_m03_epoch_binding": true,
+      "allow_personal_vault_clues": false
+    }
+  },
+  "feature_flags": {
+    "enable_182_feishu_emojis": true,
+    "enable_proactive_impulse_steward": true,
+    "enable_enterprise_intel_topic_group": true,
+    "enable_f0_post_turn_auto_flywheel": true
+  },
+  "feishu_required_scopes": {
+    "enterprise_tenant": [
+      "im:message",
+      "im:message:send_as_bot",
+      "im:message.p2p_msg:readonly",
+      "im:message.group_at_msg:readonly",
+      "im:message.group_msg",
+      "im:message.reactions:read",
+      "im:message.reactions:write_only",
+      "im:resource",
+      "im:chat",
+      "im:chat:readonly",
+      "im:chat.members:write_only",
+      "cardkit:card:write",
+      "calendar:calendar",
+      "calendar:calendar:readonly",
+      "calendar:calendar.event:create",
+      "calendar:calendar.event:read",
+      "calendar:calendar.event:update",
+      "calendar:calendar.event:delete",
+      "calendar:calendar.acl:create",
+      "contact:user.id:readonly"
+    ],
+    "personal_solo_tenant": [
+      "im:message",
+      "im:message:send_as_bot",
+      "im:message.p2p_msg:readonly",
+      "im:message.reactions:read",
+      "im:message.reactions:write_only",
+      "im:resource",
+      "cardkit:card:write",
+      "calendar:calendar",
+      "calendar:calendar:readonly",
+      "calendar:calendar.event:create",
+      "calendar:calendar.event:read",
+      "calendar:calendar.event:update",
+      "calendar:calendar.event:delete"
+    ]
+  },
+  "emoji_custom_aliases": {
+    "早茶": "Coffee",
+    "夜宵": "EatingFood",
+    "补觉": "SLEEP"
+  }
+}
