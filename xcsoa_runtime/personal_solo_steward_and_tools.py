@@ -245,7 +245,7 @@ def _probe_hn_algolia(query: str, *, hot_mode: bool, timeout_s: float) -> list[d
     if not isinstance(raw_hits, list):
         return None
     out = [item for item in (_format_single_hn_hit(h) for h in raw_hits[:5]) if item is not None]
-    return out or None
+    return out
 
 
 def _probe_openalex_works(query: str, *, timeout_s: float) -> list[dict[str, str]] | None:
@@ -266,24 +266,34 @@ def _probe_openalex_works(query: str, *, timeout_s: float) -> list[dict[str, str
         yr = item.get("publication_year") or ""
         if title and link.startswith("https://"):
             out.append({"title": title, "snippet": f"{title} ({yr})", "url": link, "source": "openalex"})
-    return out or None
+    return out
+
+
+def _probe_single_wikimedia_host(host: str, query: str, timeout_s: float) -> tuple[bool, list[dict[str, str]]]:
+    api = f"{host}/w/api.php?action=query&list=search&srsearch={quote(query)}&utf8=1&format=json&srlimit=3"
+    try:
+        doc = _http_get_json_direct(api, timeout_s=timeout_s)
+    except (PinnedTransportError, OSError, urllib.error.URLError, ValueError, TimeoutError):
+        return False, []
+    items = ((doc.get("query") or {}).get("search") or []) if isinstance(doc, Mapping) else []
+    return True, _format_wiki_items(host, items)
 
 
 def _probe_wikimedia_fast(query: str, *, timeout_s: float) -> list[dict[str, str]] | None:
     has_cjk = any("\u4e00" <= ch <= "\u9fff" for ch in query)
     hosts = ("https://zh.wikipedia.org", "https://en.wikipedia.org") if has_cjk else ("https://en.wikipedia.org", "https://zh.wikipedia.org")
-    per_host = max(1.0, min(2.5, timeout_s / 2.0))
+    src_deadline = time.monotonic() + max(0.4, float(timeout_s))
+    half_cap = min(2.2, max(0.45, float(timeout_s) / 2.0))
+    any_transport_ok = False
     for host in hosts:
-        api = f"{host}/w/api.php?action=query&list=search&srsearch={quote(query)}&utf8=1&format=json&srlimit=3"
-        try:
-            doc = _http_get_json_direct(api, timeout_s=per_host)
-        except (PinnedTransportError, OSError, urllib.error.URLError, ValueError, TimeoutError):
-            continue
-        items = ((doc.get("query") or {}).get("search") or []) if isinstance(doc, Mapping) else []
-        hits = _format_wiki_items(host, items)
+        host_rem = src_deadline - time.monotonic()
+        if host_rem <= 0.15:
+            break
+        ok, hits = _probe_single_wikimedia_host(host, query, min(half_cap, host_rem))
+        any_transport_ok = any_transport_ok or ok
         if hits:
             return hits
-    return None
+    return [] if any_transport_ok else None
 
 
 def _format_wiki_items(host: str, items: Any) -> list[dict[str, str]]:
@@ -321,25 +331,59 @@ def _build_ordered_probe_plan(query: str) -> list[tuple[str, Callable[[float], l
     return [(name, lambda rem, _fn=PUBLIC_WEB_PROBE_ADAPTER_TABLE[name]: _fn(query, rem)) for name in order]
 
 
+def _compute_fair_probe_slice(deadline: float, remaining_slots: int) -> tuple[float, float]:
+    rem = deadline - time.monotonic()
+    fair = rem / float(max(1, remaining_slots))
+    return rem, min(rem, max(1.2, fair))
+
+
+def _build_degraded_or_empty_search_receipt(
+    clean_q: str,
+    *,
+    attempted: list[str],
+    failed: list[str],
+    empty: list[str],
+    skipped: list[str],
+) -> dict[str, Any]:
+    status = "NO_MATCH" if (empty and not failed) else "OFFLINE_DEGRADED"
+    return {
+        "ok": True,
+        "tool": "personal_public_web_search",
+        "query": clean_q,
+        "search_status": status,
+        "failed_sources": list(failed),
+        "empty_sources": list(empty),
+        "skipped_sources": list(skipped),
+        "attempted_sources": list(attempted),
+        "taint": "PUBLIC_WEB",
+        "hits": [],
+        "degraded_notice": "当前离线或公开知识源未命中该实时条目，已标记启用模型端原生联网兜底或请如实说明未查证到最新网页原文。",
+    }
+
+
 def run_resilient_personal_web_search(
     query: str,
     *,
     total_deadline_s: float = 6.5,
     probe_runner: Callable[[str, str, float], list[dict[str, str]] | None] | None = None,
 ) -> dict[str, Any]:
-    """Bounded multi-source commons web search with total monotonic deadline and honest degradation receipt."""
+    """Bounded multi-source commons web search with fair per-source budget division and honest receipt."""
     clean_q = str(query or "").strip()[:160]
     if not clean_q:
         return {"ok": False, "tool": "personal_public_web_search", "search_status": "EMPTY_QUERY", "hits": []}
+    plan = _build_ordered_probe_plan(clean_q)
     deadline = time.monotonic() + max(1.0, float(total_deadline_s))
     attempted: list[str] = []
-    for src_name, fn in _build_ordered_probe_plan(clean_q):
-        rem = deadline - time.monotonic()
+    failed: list[str] = []
+    empty: list[str] = []
+    for idx, (src_name, fn) in enumerate(plan):
+        rem, slot_budget = _compute_fair_probe_slice(deadline, len(plan) - idx)
         if rem <= 0.15:
             break
         attempted.append(src_name)
-        hits = probe_runner(src_name, clean_q, rem) if callable(probe_runner) else fn(rem)
+        hits = probe_runner(src_name, clean_q, slot_budget) if callable(probe_runner) else fn(slot_budget)
         if hits:
+            skipped = [name for name, _ in plan[idx + 1 :]]
             return {
                 "ok": True,
                 "tool": "personal_public_web_search",
@@ -347,23 +391,18 @@ def run_resilient_personal_web_search(
                 "search_status": "LIVE_OK",
                 "winning_source": src_name,
                 "active_source": src_name,
-                "failed_sources": list(attempted[:-1]),
-                "failed_sources": list(attempted),
-        "attempted_sources": attempted,
+                "failed_sources": list(failed),
+                "empty_sources": list(empty),
+                "skipped_sources": skipped,
+                "attempted_sources": list(attempted),
                 "taint": "PUBLIC_WEB",
                 "hits": hits[:5],
             }
-    return {
-        "ok": True,
-        "tool": "personal_public_web_search",
-        "query": clean_q,
-        "search_status": "OFFLINE_DEGRADED",
-        "failed_sources": list(attempted),
-        "attempted_sources": attempted,
-        "taint": "PUBLIC_WEB",
-        "hits": [],
-        "degraded_notice": "当前离线或公开知识源未命中该实时条目，已标记启用模型端原生联网兜底或请如实说明未查证到最新网页原文。",
-    }
+        {True: failed, False: empty}[hits is None].append(src_name)
+    skipped = [name for name, _ in plan[len(attempted) :]]
+    return _build_degraded_or_empty_search_receipt(
+        clean_q, attempted=attempted, failed=failed, empty=empty, skipped=skipped,
+    )
 
 
 # --- Progressive Long-Document Section Indexing & Cross-Restart Historical File Lookup + L1 Raw Feishu Pull ---

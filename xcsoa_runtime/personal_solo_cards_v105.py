@@ -23,7 +23,8 @@ from types import MappingProxyType
 from typing import Any, Callable, Mapping
 
 from xcsoa_runtime.channels.feishu.card_signing_helper import stamp_outbound_card_actions
-from xcsoa_runtime.channels.feishu.composed_card import enforce_card_byte_limit
+from xcsoa_runtime.channels.feishu.composed_card import enforce_card_byte_limit as _raw_enforce_card_byte_limit
+from xcsoa_runtime.channels.feishu.schema2_wire_contract_gate import assert_feishu_schema2_wire_contract
 from xcsoa_runtime.channels.feishu.unified_choice_card import (
     build_greyed_out_patch_card,
     schema2_capsule_columns,
@@ -31,6 +32,13 @@ from xcsoa_runtime.channels.feishu.unified_choice_card import (
 )
 from xcsoa_runtime.wire.one_way_wire_sanitizer import desensitize_wire_text_for_human_surface
 from xcsoa_runtime.workspace.proactive_outbox_saga import ProactiveOutboxSagaFSM
+
+
+def enforce_card_byte_limit(card: dict[str, Any], *, fallback_title: str = "消息内容") -> dict[str, Any]:
+    """Enforce UTF-8 byte ceiling and Feishu Schema 2.0 offline wire-contract customs gate."""
+    bounded = _raw_enforce_card_byte_limit(card, fallback_title=fallback_title)
+    assert_feishu_schema2_wire_contract(bounded)
+    return bounded
 
 PERSONAL_RETRY_TURN_CARD_KIND = "PERSONAL_RETRY_TURN_CARD"
 PERSONAL_REMINDER_CARD_KIND = "PERSONAL_REMINDER_ACTION"

@@ -234,3 +234,15 @@ def has_action_card_affordance_cue(text: Any) -> bool:
 def has_explicit_user_card_command(text: Any) -> bool:
     """Return True when authenticated user's own utterance asks for a confirmation-gated card action."""
     return has_current_turn_cancel_anchor(text) or has_action_card_affordance_cue(text)
+
+
+def extract_leading_greeting_ack(text: Any) -> str:
+    """Extract normalized polite greeting prefix from compound command utterances via declarative table."""
+    clean = str(text or "").strip()
+    pairs = get_grammar_section("steward_and_intel_grammar").get("polite_leading_greetings_pairs") or ()
+    low = clean.casefold()
+    for raw_cue, normalized_ack in pairs:
+        cue_str = str(raw_cue).strip()
+        if cue_str and low.startswith(cue_str.casefold()):
+            return str(normalized_ack).strip()
+    return ""
