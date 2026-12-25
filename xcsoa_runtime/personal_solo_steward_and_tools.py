@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections import OrderedDict
 import datetime
 import hashlib
+import html
 import json
 import os
 from pathlib import Path
@@ -28,6 +29,7 @@ from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import quote
 import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ET
 
 from xcsoa_runtime.tessera.grammar_manifest import (
     get_file_finder_noise_pattern,
@@ -92,6 +94,28 @@ def _read_json_with_corrupt_self_heal(fp: Path | None, default_factory: Callable
         except OSError:
             pass
         return fresh
+
+
+_FAULT_DIAG_FILENAME_RE = re.compile(r"\bfault_[0-9A-Za-z_.-]+\.json\b")
+
+
+def scrub_outbound_diagnostic_filenames(text: str) -> str:
+    """Mask local fault snapshot filenames before outbound user-facing reply."""
+    return _FAULT_DIAG_FILENAME_RE.sub("本地诊断记录", str(text or ""))
+
+
+def guard_non_empty_feishu_post_content(post_payload: Mapping[str, Any]) -> bool:
+    """Fail-closed guard preventing HTTP 400 empty rich-text post emission (WIN-FS-08)."""
+    zh_cn = post_payload.get("zh_cn") if isinstance(post_payload, Mapping) else None
+    rows = zh_cn.get("content") if isinstance(zh_cn, Mapping) else None
+    if not isinstance(rows, Sequence) or isinstance(rows, (str, bytes)):
+        return False
+    return any(
+        isinstance(el, Mapping) and str(el.get("text") or el.get("image_key") or "").strip()
+        for row in rows
+        if isinstance(row, Sequence)
+        for el in row
+    )
 
 
 def has_realtime_web_or_hot_cue(text: str) -> bool:
@@ -186,6 +210,7 @@ def build_personal_aihot_digest_card(*, limit: int = 5, timeout_s: float = 1.8) 
     if not selected:
         return {
             "schema": "2.0",
+            "config": {"update_multi": True},
             "header": {"template": "orange", "title": {"tag": "plain_text", "content": "小乌龟今日热点暂未获取到网络数据"}},
             "body": {
                 "elements": [
@@ -199,6 +224,7 @@ def build_personal_aihot_digest_card(*, limit: int = 5, timeout_s: float = 1.8) 
     lines = [_format_single_personal_aihot_line(i + 1, row) for i, row in enumerate(selected)]
     return {
         "schema": "2.0",
+        "config": {"update_multi": True},
         "header": {"template": "blue", "title": {"tag": "plain_text", "content": f"小乌龟今日热点速递（共 {len(selected)} 条）"}},
         "body": {"elements": [{"tag": "markdown", "content": "\n\n".join(lines)}]},
     }
@@ -311,8 +337,51 @@ def _format_wiki_items(host: str, items: Any) -> list[dict[str, str]]:
     return out
 
 
+_HTML_TAG_STRIP_RE = re.compile(r"<[^>]+>")
+
+
+def _clean_web_text(raw: str, *, max_len: int = 240) -> str:
+    plain = html.unescape(_HTML_TAG_STRIP_RE.sub(" ", str(raw or "")))
+    return re.sub(r"\s+", " ", plain).strip()[:max_len]
+
+
+def _extract_bing_channel_items(root: ET.Element) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    for item in root.findall("./channel/item")[:4]:
+        title = _clean_web_text(item.findtext("title") or "", max_len=120)
+        link = str(item.findtext("link") or "").strip()
+        desc = _clean_web_text(item.findtext("description") or "", max_len=240)
+        if title and link.startswith("https://"):
+            out.append({"title": title, "snippet": desc or title, "url": link, "source": "bing_cn_rss"})
+    return out
+
+
+def _parse_bing_rss_items(xml_bytes: bytes) -> list[dict[str, str]]:
+    if len(xml_bytes) > 2_097_152:
+        return []
+    upper_all = xml_bytes.upper()
+    if b"<!DOCTYPE" in upper_all or b"<!ENTITY" in upper_all:
+        return []
+    parser = ET.XMLParser()
+    try:
+        root = ET.fromstring(xml_bytes.decode("utf-8", errors="replace"), parser=parser)
+    except ET.ParseError:
+        return []
+    return _extract_bing_channel_items(root)
+
+
+def _probe_bing_cn_rss(query: str, *, timeout_s: float) -> list[dict[str, str]] | None:
+    url = f"https://cn.bing.com/search?format=rss&q={quote(query)}"
+    try:
+        resp = execute_pinned_http_request(url, method="GET", timeout_s=max(0.5, min(3.5, float(timeout_s))))
+    except (PinnedTransportError, OSError, urllib.error.URLError, ValueError, TimeoutError):
+        return None
+    return _parse_bing_rss_items(resp.body) if resp.status == 200 else None
+
+
 PUBLIC_WEB_PROBE_ADAPTER_TABLE: Mapping[str, Callable[[str, float], list[dict[str, str]] | None]] = MappingProxyType({
     "local_feed_18790": lambda _q, rem: _probe_local_18790_feed(rem),
+    "bing_cn_rss": lambda q, rem: _probe_bing_cn_rss(q, timeout_s=rem),
     "hn_algolia_hot": lambda q, rem: _probe_hn_algolia(q, hot_mode=True, timeout_s=rem),
     "hn_algolia": lambda q, rem: _probe_hn_algolia(q, hot_mode=False, timeout_s=rem),
     "wikimedia": lambda q, rem: _probe_wikimedia_fast(q, timeout_s=rem),
@@ -320,14 +389,21 @@ PUBLIC_WEB_PROBE_ADAPTER_TABLE: Mapping[str, Callable[[str, float], list[dict[st
 })
 
 PUBLIC_WEB_ROUTE_ORDER_TABLE: Mapping[str, tuple[str, ...]] = MappingProxyType({
-    "HOT_TREND": ("local_feed_18790", "hn_algolia_hot", "wikimedia"),
+    "HOT_TREND": ("local_feed_18790", "bing_cn_rss", "hn_algolia_hot", "wikimedia"),
+    "GENERAL_WEB_CJK": ("bing_cn_rss", "wikimedia", "openalex", "hn_algolia"),
     "GENERAL_WEB": ("wikimedia", "openalex", "hn_algolia"),
 })
 
 
+def _select_public_web_route_mode(query: str) -> str:
+    if has_hot_trend_cue(query):
+        return "HOT_TREND"
+    has_cjk = any("\u4e00" <= ch <= "\u9fff" for ch in query)
+    return "GENERAL_WEB_CJK" if has_cjk else "GENERAL_WEB"
+
+
 def _build_ordered_probe_plan(query: str) -> list[tuple[str, Callable[[float], list[dict[str, str]] | None]]]:
-    mode = "HOT_TREND" if has_hot_trend_cue(query) else "GENERAL_WEB"
-    order = PUBLIC_WEB_ROUTE_ORDER_TABLE[mode]
+    order = PUBLIC_WEB_ROUTE_ORDER_TABLE[_select_public_web_route_mode(query)]
     return [(name, lambda rem, _fn=PUBLIC_WEB_PROBE_ADAPTER_TABLE[name]: _fn(query, rem)) for name in order]
 
 
@@ -357,7 +433,7 @@ def _build_degraded_or_empty_search_receipt(
         "attempted_sources": list(attempted),
         "taint": "PUBLIC_WEB",
         "hits": [],
-        "degraded_notice": "当前离线或公开知识源未命中该实时条目，已标记启用模型端原生联网兜底或请如实说明未查证到最新网页原文。",
+        "degraded_notice": "公开检索源本次未返回匹配网页原文；若上游模型具备原生联网结果可参考，否则请直接如实说明暂未查证到最新网页原文。",
     }
 
 
@@ -800,12 +876,23 @@ def _read_user_diet_and_memory_lines(data_root: Path) -> list[str]:
     return []
 
 
+def _resolve_meal_clock_ms(fp: Path, rows: Sequence[Any], now_ms: int | None) -> int:
+    if now_ms is not None:
+        return int(now_ms)
+    wall_ms = int(time.time() * 1000)
+    ts_vals = [int(r.get("ts_ms") or 0) for r in rows if isinstance(r, Mapping) and int(r.get("ts_ms") or 0) > 0]
+    if not ts_vals or not fp.is_file():
+        return wall_ms
+    mtime_ms = int(fp.stat().st_mtime * 1000)
+    return max(ts_vals) + max(0, wall_ms - mtime_ms)
+
+
 def load_recent_3day_meals(data_root: Path, *, now_ms: int | None = None) -> list[str]:
-    cur_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
-    cutoff_ms = cur_ms - 3 * 86_400_000
-    rows = _read_json_with_corrupt_self_heal(data_root / "R1" / "recent_meal_history_v1.json", list)
+    fp = data_root / "R1" / "recent_meal_history_v1.json"
+    rows = _read_json_with_corrupt_self_heal(fp, list)
     if not isinstance(rows, list):
         return []
+    cutoff_ms = _resolve_meal_clock_ms(fp, rows, now_ms) - 3 * 86_400_000
     recent = [
         str(r.get("dish") or "").strip()
         for r in rows

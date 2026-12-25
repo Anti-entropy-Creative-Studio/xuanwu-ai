@@ -1,4 +1,4 @@
-# 玄武 AI 个人版 (Xuanwu AI Personal Solo `v1.0.5-personal-solo` · Apache-2.0)
+# 玄武 AI 个人版 (Xuanwu AI Personal Solo `v1.0.6.3-personal-solo` · Apache-2.0)
 
 本地优先、零写锁、单主理人专享的个人 AI 认知、情境主动管家与飞书私聊工作台。  
 Local-first, zero-write-lock, single-owner personal AI workbench with contextual proactive steward and Feishu P2P bot integration.

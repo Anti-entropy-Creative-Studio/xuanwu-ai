@@ -28,6 +28,8 @@ from xcsoa_runtime.model_provider.dual_track_output_pipeline import converge_tra
 from xcsoa_runtime.personal_solo_cards_v105 import (
     V105_CARD_KINDS,
     extract_sdk_card_action_payload,
+    guard_non_empty_feishu_post_content,
+    scrub_outbound_diagnostic_filenames,
 )
 from xcsoa_runtime.personal_solo_router_and_cards import (
     GLOBAL_CARD_PROTOCOL_REGISTRY,
@@ -526,9 +528,10 @@ def _reply_feishu_text(app_id: str, app_secret: str, message_id: str, reply_text
     if not message_id:
         return False
     reply_url = f"{resolve_feishu_open_base(domain=domain)}/open-apis/im/v1/messages/{message_id}/reply"
+    clean_reply = scrub_outbound_diagnostic_filenames(reply_text)
     try:
         res = _feishu_authed_json_with_refresh(
-            "POST", reply_url, {"content": json.dumps({"text": reply_text}, ensure_ascii=False), "msg_type": "text"},
+            "POST", reply_url, {"content": json.dumps({"text": clean_reply}, ensure_ascii=False), "msg_type": "text"},
             app_id=app_id, app_secret=app_secret, domain=domain, timeout_s=12.0,
         )
     except _HTTP_IO_ERRORS as exc:
@@ -633,10 +636,18 @@ def _delete_feishu_message(app_id: str, app_secret: str, message_id: str, *, dom
     return int(status) == 200 and _sanitize_feishu_code(body.get("code")) == "0"
 
 
+def _encode_mapping_p2p_body(payload: Mapping[str, Any]) -> tuple[str, str]:
+    if "zh_cn" in payload:
+        if not guard_non_empty_feishu_post_content(payload):
+            raise ValueError("EMPTY_FEISHU_POST_CONTENT_BLOCKED")
+        return "post", json.dumps(dict(payload), ensure_ascii=False)
+    return "interactive", json.dumps(dict(payload), ensure_ascii=False)
+
+
 def _encode_proactive_p2p_body(content_or_card: str | Mapping[str, Any]) -> tuple[str, str]:
     if isinstance(content_or_card, Mapping):
-        return "interactive", json.dumps(dict(content_or_card), ensure_ascii=False)
-    return "text", json.dumps({"text": str(content_or_card)}, ensure_ascii=False)
+        return _encode_mapping_p2p_body(content_or_card)
+    return "text", json.dumps({"text": scrub_outbound_diagnostic_filenames(str(content_or_card))}, ensure_ascii=False)
 
 
 def _send_feishu_proactive_p2p(

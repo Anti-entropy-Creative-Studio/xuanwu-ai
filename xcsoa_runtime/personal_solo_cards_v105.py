@@ -20,7 +20,7 @@ import tempfile
 import threading
 import time
 from types import MappingProxyType
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from xcsoa_runtime.channels.feishu.card_signing_helper import stamp_outbound_card_actions
 from xcsoa_runtime.channels.feishu.composed_card import enforce_card_byte_limit as _raw_enforce_card_byte_limit
@@ -181,9 +181,32 @@ def select_turtle_terminal_card(
     return None
 
 
+_FAULT_DIAG_FILENAME_RE = re.compile(r"\bfault_[0-9A-Za-z_.-]+\.json\b")
+
+
+def scrub_outbound_diagnostic_filenames(text: str) -> str:
+    """Mask local fault snapshot filenames before outbound user-facing reply (Xie Jiadan v1.0.6.2 residual #3)."""
+    return _FAULT_DIAG_FILENAME_RE.sub("本地诊断记录", str(text or ""))
+
+
+def guard_non_empty_feishu_post_content(post_payload: Mapping[str, Any]) -> bool:
+    """Fail-closed guard preventing HTTP 400 empty rich-text post emission (lyrapetal WIN-FS-08)."""
+    zh_cn = post_payload.get("zh_cn") if isinstance(post_payload, Mapping) else None
+    rows = zh_cn.get("content") if isinstance(zh_cn, Mapping) else None
+    if not isinstance(rows, Sequence) or isinstance(rows, (str, bytes)):
+        return False
+    return any(
+        isinstance(el, Mapping) and str(el.get("text") or el.get("image_key") or "").strip()
+        for row in rows
+        if isinstance(row, Sequence)
+        for el in row
+    )
+
+
 def sanitize_human_surface_text(raw_text: str) -> str:
     """Desensitize host absolute paths and internal IDs while preserving Chinese slash phrases."""
     cleaned = desensitize_wire_text_for_human_surface(str(raw_text or ""), drop_pure_wire=False)
+    cleaned = scrub_outbound_diagnostic_filenames(cleaned)
     cleaned = _ABS_HOST_PATH_RE.sub("[路径已隐藏]", cleaned)
     cleaned = _INTERNAL_ID_TOKEN_RE.sub("", cleaned)
     cleaned = _EMOJI_STRIP_RE.sub("", cleaned).replace("\u60a8", "你")

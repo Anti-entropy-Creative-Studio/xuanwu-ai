@@ -768,6 +768,7 @@ def build_slot_chat_request(
     image_meta: Mapping[str, Any] | None = None,
     evicted_tools: frozenset[str] | set[str] | None = None,
     enable_search: bool | None = None,
+    force_search: bool = False,
 ) -> dict[str, Any]:
     """Build OpenAI-compatible chat request for FAST or DEEP slot with 0-byte step-0 prefix & tools drift."""
     role_key = "DEEP" if str(role or "").upper() == "DEEP" else "FAST"
@@ -782,7 +783,8 @@ def build_slot_chat_request(
     eff_search = should_enable_dashscope_native_search(user_text) if enable_search is None else bool(enable_search)
     return build_dashscope_chat_request(
         route, messages, tools=tools_payload, api_key=str(runtime_ctx.get("model_api_key") or ""),
-        enable_thinking=slot.get("enable_thinking"), tool_choice=tool_choice, enable_search=eff_search,
+        enable_thinking=slot.get("enable_thinking"), tool_choice=tool_choice,
+        enable_search=eff_search, force_search=force_search,
     )
 
 
@@ -928,9 +930,10 @@ def _post_slot_with_fallback(
     image_meta: Mapping[str, Any] | None = None,
     evicted_tools: set[str] | None = None,
     enable_search: bool | None = None,
+    force_search: bool = False,
 ) -> tuple[str, str, int, dict[str, Any]]:
     req_spec = build_slot_chat_request(
-        runtime_ctx, role=role, user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_messages, tool_choice=tool_choice, image_meta=image_meta, evicted_tools=evicted_tools, enable_search=enable_search,
+        runtime_ctx, role=role, user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_messages, tool_choice=tool_choice, image_meta=image_meta, evicted_tools=evicted_tools, enable_search=enable_search, force_search=force_search,
     )
     if role == "FAST":
         st, bd = _post_fast_with_single_retry(req_spec, post_fn)
@@ -946,7 +949,7 @@ def _post_slot_with_fallback(
     except _HTTP_IO_ERRORS:
         pass
     fb = build_slot_chat_request(
-        runtime_ctx, role="FAST", user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_messages, tool_choice=tool_choice, image_meta=image_meta, evicted_tools=evicted_tools, enable_search=enable_search,
+        runtime_ctx, role="FAST", user_text=user_text, history=history, recalled_clues=recalled_clues, extra_messages=extra_messages, tool_choice=tool_choice, image_meta=image_meta, evicted_tools=evicted_tools, enable_search=enable_search, force_search=force_search,
     )
     fb_status, fb_body = post_fn(fb["url"], fb["payload"], headers=fb["headers"], timeout_s=45.0)
     return "FAST", "DEEP", fb_status, fb_body
@@ -980,6 +983,7 @@ def _recover_if_think_starved(
     runtime_ctx: Mapping[str, Any], role: str, user_text: str, history: list[dict[str, str]], clues: list[str],
     extra_msgs: list[dict[str, Any]], post_fn: Callable[..., tuple[int, dict[str, Any]]], image_meta: Mapping[str, Any] | None,
     evicted_tools: set[str] | None, enable_search: bool, reply_text: str, reasoning: str, calls: list[dict[str, Any]],
+    force_search: bool = False,
 ) -> tuple[str, str, list[dict[str, Any]]]:
     if not should_retry_empty_think_starvation(reply_text, reasoning, calls):
         return reply_text, reasoning, calls
@@ -987,6 +991,7 @@ def _recover_if_think_starved(
         runtime_ctx, role=role, user_text=f"{user_text}\n\n[请直接给出简明最终结论，勿输出空正文]", history=history,
         recalled_clues=clues, extra_messages=fold_older_personal_tool_observations(extra_msgs), post_fn=post_fn,
         tool_choice="none", image_meta=image_meta, evicted_tools=evicted_tools, enable_search=enable_search,
+        force_search=force_search,
     )
     r_txt, r_reas, _ = _extract_reply_and_reasoning(retry_body)
     return r_txt, (r_reas or reasoning), []
@@ -1012,11 +1017,12 @@ def _run_model_tool_loop(
         step_choice = "none" if (step >= MAX_TOOL_STEPS or hard_tripped) else None
         step_evicted = evicted_tools if step > 0 else None
         eff_search = should_enable_dashscope_native_search(user_text, web_fallback_needed=web_fb)
+        eff_force = bool(step > 0 and web_fb)
         eff_role, step_fb, _, body = _post_slot_with_fallback(
-            runtime_ctx, role=eff_role, user_text=user_text, history=history, recalled_clues=clues, extra_messages=fold_older_personal_tool_observations(extra_msgs), post_fn=post_fn, tool_choice=step_choice, image_meta=image_meta, evicted_tools=step_evicted, enable_search=eff_search,
+            runtime_ctx, role=eff_role, user_text=user_text, history=history, recalled_clues=clues, extra_messages=fold_older_personal_tool_observations(extra_msgs), post_fn=post_fn, tool_choice=step_choice, image_meta=image_meta, evicted_tools=step_evicted, enable_search=eff_search, force_search=eff_force,
         )
         fb_from, usage = (fb_from or step_fb), (dict(body["usage"]) if isinstance(body.get("usage"), Mapping) else usage)
-        reply_text, reasoning, calls = _recover_if_think_starved(runtime_ctx, eff_role, user_text, history, clues, extra_msgs, post_fn, image_meta, step_evicted, eff_search, *_extract_reply_and_reasoning(body))
+        reply_text, reasoning, calls = _recover_if_think_starved(runtime_ctx, eff_role, user_text, history, clues, extra_msgs, post_fn, image_meta, step_evicted, eff_search, *_extract_reply_and_reasoning(body), force_search=eff_force)
         if not calls or step >= MAX_TOOL_STEPS or hard_tripped:
             break
         extra_msgs.append({"role": "assistant", "content": "", "tool_calls": calls})

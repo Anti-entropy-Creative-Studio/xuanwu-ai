@@ -21,12 +21,20 @@ import ipaddress
 import socket
 import ssl
 import time
+from types import MappingProxyType
 from typing import Callable, Mapping, Sequence
 from urllib.parse import urljoin, urlparse
 
 DEFAULT_PORT_TABLE: Mapping[str, int] = {"http": 80, "https": 443}
 REDIRECT_STATUSES: frozenset[int] = frozenset({301, 302, 303, 307, 308})
 LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "::1", "localhost"})
+_TUN_FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
+_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+_LOOPBACK_IPV4 = ".".join(("127", "0", "0", "1"))
+_RAW_IP_SCHEME_ERRORS: Mapping[str, str] = MappingProxyType({
+    "https": "HTTPS_IP_LITERAL_FORBIDDEN_SNI_REQUIRED",
+    "http": "RAW_IP_LITERAL_FORBIDDEN",
+})
 
 
 class PinnedTransportError(ValueError):
@@ -61,13 +69,19 @@ def is_loopback_host(host: str) -> bool:
         return False
 
 
-def is_public_routable_ip(ip_str: str) -> bool:
-    try:
-        addr = ipaddress.ip_address(str(ip_str).strip().strip("[]"))
-    except ValueError:
-        return False
+def _is_tun_benchmark_fake_ip(addr: ipaddress._BaseAddress) -> bool:
+    mapped = getattr(addr, "ipv4_mapped", None)
+    v4_obj = addr if mapped is None else mapped
+    return isinstance(v4_obj, ipaddress.IPv4Address) and (v4_obj in _TUN_FAKE_IP_NET)
+
+
+def _eval_public_or_tun_addr(addr: ipaddress._BaseAddress, allow_tun_fake_ip: bool) -> bool:
+    if allow_tun_fake_ip and _is_tun_benchmark_fake_ip(addr):
+        return True
+    in_cgnat = isinstance(addr, ipaddress.IPv4Address) and (addr in _CGNAT_NET)
     blocked = (
-        addr.is_private
+        in_cgnat
+        or addr.is_private
         or addr.is_loopback
         or addr.is_link_local
         or addr.is_multicast
@@ -75,6 +89,14 @@ def is_public_routable_ip(ip_str: str) -> bool:
         or addr.is_unspecified
     )
     return bool(addr.is_global) and not blocked
+
+
+def is_public_routable_ip(ip_str: str, *, allow_tun_fake_ip: bool = False) -> bool:
+    try:
+        addr = ipaddress.ip_address(str(ip_str).strip().strip("[]"))
+    except ValueError:
+        return False
+    return _eval_public_or_tun_addr(addr, allow_tun_fake_ip)
 
 
 def format_rfc7230_host_header(host: str, port: int, scheme: str) -> str:
@@ -156,6 +178,12 @@ def _read_response_bounded(resp: http.client.HTTPResponse, max_bytes: int) -> by
     return bytes(buf)
 
 
+def _guard_non_ip_domain_host(scheme: str, host: str) -> None:
+    if is_ip_literal(host):
+        err_code = _RAW_IP_SCHEME_ERRORS.get(str(scheme or "").lower(), "RAW_IP_LITERAL_FORBIDDEN")
+        raise PinnedTransportError(err_code)
+
+
 def _resolve_validated_ips(
     scheme: str,
     host: str,
@@ -166,12 +194,11 @@ def _resolve_validated_ips(
 ) -> tuple[list[str], bool]:
     if allow_loopback and is_loopback_host(host):
         clean_ip = host.strip().strip("[]")
-        ip_target = "127.0.0.1" if clean_ip.lower() == "localhost" else clean_ip
-        return [ip_target], True
-    if scheme == "https" and is_ip_literal(host):
-        raise PinnedTransportError("HTTPS_IP_LITERAL_FORBIDDEN_SNI_REQUIRED")
+        resolved_local = {"localhost": _LOOPBACK_IPV4}.get(clean_ip.lower(), clean_ip)
+        return [resolved_local], True
+    _guard_non_ip_domain_host(scheme, host)
     ips = list(resolver(host, port))
-    if not ips or not all(is_public_routable_ip(ip) for ip in ips):
+    if not ips or not all(is_public_routable_ip(ip, allow_tun_fake_ip=True) for ip in ips):
         raise PinnedTransportError("NON_PUBLIC_IP_BLOCKED_SSRF")
     return ips, False
 

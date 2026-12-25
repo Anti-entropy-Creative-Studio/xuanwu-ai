@@ -498,11 +498,12 @@ def build_greyed_out_patch_card(
     elements.append(
         {
             "tag": "div",
-            "text": {"tag": "plain_text", "content": f"✓ 已完成选择：{chosen_label[:120]}（{hhmm}）"},
+            "text": {"tag": "plain_text", "content": f"已完成选择：{chosen_label[:120]}（{hhmm}）"},
         }
     )
     return {
         "schema": "2.0",
+        "config": {"update_multi": True},
         "header": {"template": template, "title": {"tag": "plain_text", "content": (original_title or "已确认")[:80]}},
         "body": {"elements": elements},
     }
@@ -684,6 +685,7 @@ def build_schema2_form_card(*, title: str, intro_markdown: str, form_name: str, 
         elements.append({"tag": "form", "name": str(form_name), "elements": [*fields, *buttons]})
     return {
         "schema": "2.0",
+        "config": {"update_multi": True},
         "header": {"template": template, "title": {"tag": "plain_text", "content": str(title)[:80]}},
         "body": {"elements": elements},
     }
