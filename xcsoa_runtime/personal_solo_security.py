@@ -708,14 +708,17 @@ def _sync_outbound_error_to_status_file(
     *,
     last_receipt: Mapping[str, Any] | None = None,
 ) -> None:
+    from xcsoa_runtime.personal_solo_ux_residuals_v1064 import resolve_status_state_for_outbound_sync
+
     status_path = Path(data_root).expanduser() / "locks" / "personal_solo_daemon_status.json"
     existing = _read_status_file_safe(status_path)
-    state = str(existing.get("state") or "CONNECTED")
     merged = {
         **existing,
+        "outbound_token_ok": (outbound_error is None),
         "last_outbound_error": dict(outbound_error) if outbound_error is not None else None,
         "last_delivery_receipt": dict(last_receipt) if last_receipt is not None else existing.get("last_delivery_receipt"),
     }
+    state = resolve_status_state_for_outbound_sync(existing, merged)
     _write_status_file(status_path, state, merged)
 
 
@@ -779,6 +782,7 @@ def _finalize_delivery_outcome(
             message_id=message_id, output_id=output_id, status=DELIVERY_STATUS_DELIVERED,
             stage="delivered", attempt=attempt, delivery_mode=delivery_mode, now_ms=now_ms,
         )
+        getattr(store, "commit_delivered_turn_highlight", lambda *_a: None)(message_id)
         _sync_outbound_error_to_status_file(runtime_ctx["data_root"], None, last_receipt=receipt)
         return {"delivery_status": DELIVERY_STATUS_DELIVERED, "outbound_error": None}
     fail = _consume_last_outbound_failure(delivery_mode)
@@ -831,7 +835,7 @@ def _should_patch_personal_card(open_mid: str, res: Mapping[str, Any], *, now_ms
     if not open_mid or not res.get("card_patch"):
         return False
     status = str(res.get("status") or "").upper()
-    terminal_states = ("UPDATED", "NO_CHANGE", "CANCELLED", "BATCH_CANCELLED", "BATCH_CANCEL_ABORTED", "DONE", "FAILED", "ARMED", "SNOOZED", "COMPLETED", "MEMORY_UNDONE", "CHOICE_SELECTED", "RETRY_QUEUED", "MORNING_CONTINUE", "MORNING_FRESH")
+    terminal_states = ("UPDATED", "NO_CHANGE", "CANCELLED", "BATCH_CANCELLED", "BATCH_PARTIAL_CLOUD_DEGRADED", "BATCH_CANCEL_ABORTED", "DONE", "FAILED", "ARMED", "SNOOZED", "COMPLETED", "MEMORY_UNDONE", "CHOICE_SELECTED", "RETRY_QUEUED", "MORNING_CONTINUE", "MORNING_FRESH")
     is_terminal = status in terminal_states
     ts = _now_ms() if now_ms is None else int(now_ms)
     return _PERSONAL_CARD_PATCH_THROTTLE.allow_patch(open_mid, now_ms=ts, is_terminal=is_terminal)
@@ -923,32 +927,83 @@ def _matches_personal_l3_cloud_orphan(ev: Mapping[str, Any]) -> bool:
     return any(m in blob for m in _PERSONAL_L3_CLOUD_MARKERS)
 
 
-def probe_personal_feishu_cloud_l3_orphans(app_id: str, app_secret: str, *, domain: str = "") -> list[dict[str, str]]:
-    """Best-effort scan of Personal Solo's Feishu primary calendar for residual Xuanwu/Turtle L3 recurring events."""
-    if not (app_id.strip() and app_secret.strip()):
-        return []
-    token = _fetch_tenant_token(app_id, app_secret, domain=domain)
-    if not token:
-        return []
-    base = resolve_feishu_open_base(domain)
-    anchor = int(time.time()) - 86400
-    url = f"{base}/open-apis/calendar/v4/calendars/primary/events?anchor_time={anchor}&page_size=50"
+def _scan_single_personal_calendar_orphans(
+    base: str,
+    cal_id: str,
+    token: str,
+    anchor: int,
+) -> tuple[bool, list[dict[str, str]]]:
+    enc_cid = urllib.parse.quote(str(cal_id or "primary").strip(), safe="")
+    url = f"{base}/open-apis/calendar/v4/calendars/{enc_cid}/events?anchor_time={anchor}&page_size=50"
     code, doc = _http_json_request("GET", url, headers={"Authorization": f"Bearer {token}"}, timeout_s=3.5)
-    items = ((doc.get("data") or {}).get("items") or []) if (code == 200 and isinstance(doc.get("data"), Mapping)) else []
-    return [
-        {"calendar_id": "primary", "calendar_event_id": str(ev.get("event_id") or "").strip(), "summary": str(ev.get("summary") or "飞书云端提醒日程").strip()}
+    ok = (code == 200 and int(doc.get("code", -1)) == 0 and isinstance(doc.get("data"), Mapping))
+    items = ((doc.get("data") or {}).get("items") or []) if ok else []
+    hits = [
+        {"calendar_id": cal_id, "calendar_event_id": str(ev.get("event_id") or "").strip(), "summary": str(ev.get("summary") or "飞书云端提醒日程").strip()}
         for ev in items
         if isinstance(ev, Mapping) and str(ev.get("event_id") or "").strip() and _matches_personal_l3_cloud_orphan(ev)
     ]
+    return ok, hits
+
+
+def probe_personal_feishu_cloud_l3_orphans_with_status(
+    app_id: str,
+    app_secret: str,
+    *,
+    domain: str = "",
+) -> tuple[list[dict[str, str]], bool]:
+    """Scan all accessible Personal Solo Feishu calendars (`primary` + app calendars) and return `(orphans, probe_ok)`."""
+    from xcsoa_runtime.personal_solo_ux_residuals_v1064 import discover_personal_feishu_calendar_ids
+
+    if not (app_id.strip() and app_secret.strip()):
+        return [], False
+    token = _fetch_tenant_token(app_id, app_secret, domain=domain)
+    if not token:
+        return [], False
+    base = resolve_feishu_open_base(domain=domain)
+    anchor = int(time.time()) - 86400
+    cal_ids = discover_personal_feishu_calendar_ids(base, token, _http_json_request)
+    found: list[dict[str, str]] = []
+    any_ok = False
+    seen_eids: set[str] = set()
+    for cid in cal_ids:
+        ok, hits = _scan_single_personal_calendar_orphans(base, cid, token, anchor)
+        any_ok = any_ok or ok
+        for row in hits:
+            if row["calendar_event_id"] not in seen_eids:
+                seen_eids.add(row["calendar_event_id"])
+                found.append(row)
+    return found, any_ok
+
+
+def probe_personal_feishu_cloud_l3_orphans(app_id: str, app_secret: str, *, domain: str = "") -> list[dict[str, str]]:
+    """Best-effort scan of Personal Solo's Feishu calendars for residual Xuanwu/Turtle L3 recurring events."""
+    return probe_personal_feishu_cloud_l3_orphans_with_status(app_id, app_secret, domain=domain)[0]
+
+
+def _sync_and_reconcile_personal_cloud_cancel(runtime_ctx: Mapping[str, Any], res: Any) -> None:
+    from xcsoa_runtime.channels.feishu.unified_choice_card import build_greyed_out_patch_card
+    from xcsoa_runtime.personal_solo_ux_residuals_v1064 import reconcile_personal_batch_disarm_cloud_receipt
+
+    rem_refs = res.get("remote_calendar_event_refs") if isinstance(res, dict) else None
+    if not isinstance(res, dict) or not isinstance(rem_refs, list) or not rem_refs:
+        return
+    deleted = delete_personal_feishu_cloud_l3_orphans(
+        str(runtime_ctx.get("feishu_app_id") or ""),
+        str(runtime_ctx.get("feishu_app_secret") or ""),
+        rem_refs,
+        domain=str(runtime_ctx.get("feishu_domain") or ""),
+    )
+    reconcile_personal_batch_disarm_cloud_receipt(
+        res,
+        deleted_cloud_count=deleted,
+        patch_builder_fn=build_greyed_out_patch_card,
+        now_ms=_now_ms(),
+    )
 
 
 def _maybe_sync_cloud_cancel_after_card(runtime_ctx: Mapping[str, Any], res: Any) -> None:
-    rem_refs = res.get("remote_calendar_event_refs") if isinstance(res, dict) else None
-    if isinstance(rem_refs, list) and rem_refs:
-        res["calendar_cancelled_count"] = delete_personal_feishu_cloud_l3_orphans(
-            str(runtime_ctx.get("feishu_app_id") or ""), str(runtime_ctx.get("feishu_app_secret") or ""),
-            rem_refs, domain=str(runtime_ctx.get("feishu_domain") or ""),
-        )
+    _sync_and_reconcile_personal_cloud_cancel(runtime_ctx, res)
 
 
 def delete_personal_feishu_cloud_l3_orphans(
@@ -963,7 +1018,7 @@ def delete_personal_feishu_cloud_l3_orphans(
     token = _fetch_tenant_token(app_id, app_secret, domain=domain) if (valid_refs and app_id.strip() and app_secret.strip()) else ""
     if not token:
         return 0
-    base = resolve_feishu_open_base(domain)
+    base = resolve_feishu_open_base(domain=domain)
     deleted = 0
     for r in valid_refs:
         cid = urllib.parse.quote(str(r.get("calendar_id") or "primary").strip(), safe="")
@@ -984,45 +1039,37 @@ def _handle_solo_schedule_clear_intent(
     card_patch_fn: Callable[[str, str, str, Mapping[str, Any]], bool],
     status_card_id: str = "",
 ) -> dict[str, Any]:
-    from xcsoa_runtime.personal_solo_cards_v105 import build_personal_batch_cancel_confirm_card
+    from xcsoa_runtime.personal_solo_cards_v105 import PERSONAL_REMINDER_CARD_KIND, build_personal_batch_cancel_confirm_card
+    from xcsoa_runtime.personal_solo_ux_residuals_v1064 import build_solo_direct_clear_outcome
 
+    del user_text
     app_id = str(runtime_ctx["feishu_app_id"])
     app_sec = str(runtime_ctx["feishu_app_secret"])
     dom = str(runtime_ctx.get("feishu_domain") or "")
     reminders = load_open_personal_reminders(runtime_ctx["data_root"])
-    cloud_orphans = probe_personal_feishu_cloud_l3_orphans(app_id, app_sec, domain=dom)
-    outcome = build_batch_clear_obligations_outcome(
-        user_text=user_text,
-        task_ctx={"issuer_open_id": sender_open_id, "member_id": "mem_owner"},
-        studio_roster=list(runtime_ctx.get("studio_roster") or ()),
+    cloud_orphans, cloud_ok = probe_personal_feishu_cloud_l3_orphans_with_status(app_id, app_sec, domain=dom)
+    outcome = build_solo_direct_clear_outcome(
+        data_root=runtime_ctx["data_root"],
+        sender_open_id=sender_open_id,
+        explicit_secret=str(runtime_ctx.get("pref_hmac_secret") or ""),
         local_reminders=reminders,
+        cloud_orphans=cloud_orphans,
+        cloud_probe_ok=cloud_ok,
+        card_builder_fn=build_personal_batch_cancel_confirm_card,
     )
-    if int(outcome.get("matched_count") or 0) == 0 and cloud_orphans:
-        p_card = build_personal_batch_cancel_confirm_card(
-            data_root=runtime_ctx["data_root"], matched_items=[], owner_open_id=sender_open_id,
-            explicit_secret=str(runtime_ctx.get("pref_hmac_secret") or ""), remote_calendar_event_refs=cloud_orphans,
-        )
-        outcome = dict(outcome, matched_count=len(cloud_orphans), confirm_card=p_card, answer="已检索到飞书云端活跃提醒日程，请点击下方卡片确认关闭：")
-    if int(outcome.get("matched_count") or 0) > 0 and isinstance(outcome.get("confirm_card"), dict):
-        stamped = stamp_outbound_card_actions(
-            outcome["confirm_card"],
-            data_root=runtime_ctx["data_root"],
-            wid=f"batch_cancel:{message_id}",
-            card_kind=L3_BATCH_CANCEL_CARD_KIND,
-            authorized_actors=(sender_open_id,),
-            explicit_secret=str(runtime_ctx.get("pref_hmac_secret") or ""),
-        )
+    confirm_card = outcome.get("confirm_card")
+    if isinstance(confirm_card, dict):
         if status_card_id:
             should_allow_feishu_status_card_patch(status_card_id, stage="done", is_terminal=True)
             ok, mode = converge_transitional_status_card(
                 status_card_id=status_card_id,
                 patch_fn=lambda cid, c: card_patch_fn(app_id, app_sec, cid, c),
                 answer_text=outcome["answer"],
-                terminal_card=stamped,
+                terminal_card=confirm_card,
             )
-            return {"ok": ok, "card_kind": L3_BATCH_CANCEL_CARD_KIND, "delivery_mode": mode, "matched_count": outcome["matched_count"], "answer": outcome["answer"]}
-        mid = card_reply_fn(app_id, app_sec, message_id, stamped)
-        return {"ok": bool(mid), "card_kind": L3_BATCH_CANCEL_CARD_KIND, "card_message_id": mid, "matched_count": outcome["matched_count"], "answer": outcome["answer"]}
+            return {"ok": ok, "card_kind": PERSONAL_REMINDER_CARD_KIND, "delivery_mode": mode, "matched_count": outcome["matched_count"], "answer": outcome["answer"], "confirm_card": confirm_card}
+        mid = card_reply_fn(app_id, app_sec, message_id, confirm_card)
+        return {"ok": bool(mid), "card_kind": PERSONAL_REMINDER_CARD_KIND, "card_message_id": mid, "matched_count": outcome["matched_count"], "answer": outcome["answer"], "confirm_card": confirm_card}
     if status_card_id:
         should_allow_feishu_status_card_patch(status_card_id, stage="done", is_terminal=True)
         ok, mode = converge_transitional_status_card(

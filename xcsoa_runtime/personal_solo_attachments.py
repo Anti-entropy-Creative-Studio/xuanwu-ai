@@ -102,6 +102,15 @@ _UNREADABLE_MARKERS: tuple[str, ...] = (
     "[合并转发记录：",
     "[用户发送了文件：",
     "[文件附件：正文未读取",
+    "[富文本正文未提取到待整理内容]",
+)
+_ORGANIZE_SHORT_CIRCUIT_CUES: tuple[str, ...] = (
+    "整理",
+    "总结",
+    "概括",
+    "提炼",
+    "梳理",
+    "[富文本正文未提取到待整理内容]",
 )
 _READABLE_MARKERS: tuple[str, ...] = (
     "[文件附件已解析:",
@@ -111,6 +120,14 @@ _READABLE_MARKERS: tuple[str, ...] = (
 _CHAT_SERIAL_GUARD = threading.Lock()
 _CHAT_LOCKS: dict[str, threading.Lock] = {}
 _RECENT_CHAT_ATTACHMENTS: dict[str, dict[str, Any]] = {}
+_LAST_RESOURCE_FETCH_META = threading.local()
+
+
+def evict_recent_chat_attachment(chat_id: str) -> None:
+    """Purge cached in-RAM attachment/image on message recall so revoked content cannot be reused."""
+    key = str(chat_id or "p2p_owner").strip() or "p2p_owner"
+    with _CHAT_SERIAL_GUARD:
+        _RECENT_CHAT_ATTACHMENTS.pop(key, None)
 
 
 def get_chat_turn_serial_lock(chat_id: str) -> threading.Lock:
@@ -194,7 +211,7 @@ def build_missing_attachment_clarification(effective_text: str, image_meta: Mapp
     if "[合并转发记录：" in txt and is_explicit_attachment_request(txt):
         return "小乌龟收到了这条合并转发卡片，但飞书长连接不会把合并转发里的子消息或附件正文推过来。麻烦把里面的原文件或文字单独发我一下，我马上帮你梳理。"
     has_unreadable = any(m in txt for m in _UNREADABLE_MARKERS)
-    if not is_explicit_attachment_request(txt) and not (has_unreadable and "整理" in txt):
+    if not is_explicit_attachment_request(txt) and not (has_unreadable and any(w in txt for w in _ORGANIZE_SHORT_CIRCUIT_CUES)):
         return None
     if has_unreadable:
         return "小乌龟看到你发来的附件标记了，但这次没能读出里面的文字正文（可能是扫描版图片 PDF、加密文档、体积超限或飞书资源拉取超时）。麻烦把文件单独重发一次，或者直接发截图/复制关键段落给我，我绝不拿之前的聊天记录凑数。"
@@ -285,7 +302,10 @@ def _extract_post_rich_text(obj: Mapping[str, Any]) -> str:
     extra_files = [r["file_name"] for r in extract_post_embedded_resources(obj) if r["kind"] == "file"]
     if extra_files and not any("[文件附件" in p for p in parts):
         parts.append(" ".join(f"[文件附件正文未读取：{fn}]" for fn in extra_files[:4]))
-    return "\n".join(parts).strip()
+    from xcsoa_runtime.personal_solo_ux_residuals_v1064 import guard_extracted_post_rich_text
+
+    has_emb = bool(extract_post_embedded_resources(obj))
+    return guard_extracted_post_rich_text("\n".join(parts).strip(), has_emb)
 
 def _resolve_sandboxed_attachment_bytes(
     obj: Mapping[str, Any],
@@ -506,6 +526,7 @@ def prepare_sanitized_image_attachment(raw_bytes: bytes | None) -> dict[str, Any
         "mime": mime,
         "sha_prefix": hashlib.sha256(clean_bytes).hexdigest()[:12],
         "data_url": f"data:{mime};base64,{b64}",
+        "clean_bytes": clean_bytes,
     }
 
 
@@ -528,6 +549,23 @@ def extract_sanitized_image_from_inbound(
     return prepare_sanitized_image_attachment(resolved)
 
 
+def _delegate_text_only_image_prompt(
+    tail_text: str,
+    image_meta: Mapping[str, Any],
+    model_name: str,
+    cfg: Mapping[str, Any] | None,
+) -> str:
+    from xcsoa_runtime.personal_solo_ux_residuals_v1064 import build_text_only_model_image_prompt
+
+    ocr_fn = cfg.get("ocr_runner") if isinstance(cfg, Mapping) and callable(cfg.get("ocr_runner")) else None
+    return build_text_only_model_image_prompt(
+        tail_text=tail_text,
+        image_meta=image_meta,
+        model_name=model_name,
+        ocr_runner=ocr_fn,
+    )
+
+
 def format_user_turn_content_for_slot(
     tail_text: str,
     image_meta: Mapping[str, Any] | None,
@@ -542,11 +580,7 @@ def format_user_turn_content_for_slot(
             {"type": "text", "text": tail_text},
             {"type": "image_url", "image_url": {"url": str(image_meta.get("data_url") or "")}},
         ]
-    notice = (
-        f"[当前所配模型 {model_name or 'unknown'} 为纯文本接口，不支持图像视觉输入；"
-        f"图片已接收并通过安全校验 ({image_meta.get('fmt', 'IMG')} {image_meta.get('width', 0)}x{image_meta.get('height', 0)})]"
-    )
-    return f"{tail_text}\n\n{notice}"
+    return _delegate_text_only_image_prompt(tail_text, image_meta, model_name, cfg)
 
 
 def _open_feishu_resource_once(url: str, token: str) -> tuple[int, bytes | None, str]:
@@ -563,6 +597,29 @@ def _open_feishu_resource_once(url: str, token: str) -> tuple[int, bytes | None,
         return 0, None, ""
 
 
+def _download_feishu_resource_with_status(
+    app_id: str,
+    app_sec: str,
+    message_id: str,
+    res_key: str,
+    kind: str,
+    *,
+    domain: str = "",
+) -> tuple[int, bytes | None, str]:
+    token = _fetch_tenant_token(app_id, app_sec, domain=domain)
+    if not token:
+        return 401, None, ""
+    base = resolve_feishu_open_base(domain=domain)
+    url = f"{base}/open-apis/im/v1/messages/{message_id}/resources/{res_key}?type={kind}"
+    st, data, ctype = _open_feishu_resource_once(url, token)
+    if st == 401:
+        FEISHU_TENANT_TOKEN_CACHE.invalidate(app_id)
+        refreshed = probe_feishu_tenant_token(app_id, app_sec, use_cache=False, domain=domain)
+        new_tok = str(refreshed.get("token") or "")
+        st, data, ctype = _open_feishu_resource_once(url, new_tok) if new_tok else (401, None, "")
+    return st, data, ctype
+
+
 def _download_feishu_resource_bytes(
     app_id: str,
     app_sec: str,
@@ -572,17 +629,7 @@ def _download_feishu_resource_bytes(
     *,
     domain: str = "",
 ) -> tuple[bytes | None, str]:
-    token = _fetch_tenant_token(app_id, app_sec, domain=domain)
-    if not token:
-        return None, ""
-    base = resolve_feishu_open_base(domain=domain)
-    url = f"{base}/open-apis/im/v1/messages/{message_id}/resources/{res_key}?type={kind}"
-    st, data, ctype = _open_feishu_resource_once(url, token)
-    if st == 401:
-        FEISHU_TENANT_TOKEN_CACHE.invalidate(app_id)
-        refreshed = probe_feishu_tenant_token(app_id, app_sec, use_cache=False, domain=domain)
-        new_tok = str(refreshed.get("token") or "")
-        st, data, ctype = _open_feishu_resource_once(url, new_tok) if new_tok else (401, None, "")
+    _, data, ctype = _download_feishu_resource_with_status(app_id, app_sec, message_id, res_key, kind, domain=domain)
     return data, ctype
 
 
@@ -597,12 +644,13 @@ def _resolve_resource_target_from_inbound(kind: str, obj: Mapping[str, Any]) -> 
     return "", ""
 
 
-def _fetch_feishu_message_resource_if_configured(
+def _fetch_feishu_resource_recording_meta(
     runtime_ctx: Mapping[str, Any],
     message_id: str,
     raw_content: str,
     msg_type: str,
 ) -> tuple[bytes | None, str]:
+    _LAST_RESOURCE_FETCH_META.info = None
     kind = str(msg_type or "text").strip().lower()
     obj = _parse_json_dict_safe(raw_content)
     eff_kind, res_key = _resolve_resource_target_from_inbound(kind, obj)
@@ -610,10 +658,34 @@ def _fetch_feishu_message_resource_if_configured(
         return None, ""
     app_id = str(runtime_ctx.get("feishu_app_id") or "").strip()
     app_sec = str(runtime_ctx.get("feishu_app_secret") or "").strip()
-    if not (app_id and app_sec) or not bool(runtime_ctx.get("enable_live_resource_fetch")):
+    fetch_ok = bool(app_id and app_sec and runtime_ctx.get("enable_live_resource_fetch"))
+    if not fetch_ok:
+        _LAST_RESOURCE_FETCH_META.info = (0, False)
         return None, ""
     dom = str(runtime_ctx.get("feishu_domain") or "")
-    return _download_feishu_resource_bytes(app_id, app_sec, message_id, res_key, eff_kind, domain=dom)
+    st, data, ctype = _download_feishu_resource_with_status(app_id, app_sec, message_id, res_key, eff_kind, domain=dom)
+    if data is None:
+        _LAST_RESOURCE_FETCH_META.info = (st, True)
+    return data, ctype
+
+
+def _fetch_feishu_message_resource_if_configured(
+    runtime_ctx: Mapping[str, Any],
+    message_id: str,
+    raw_content: str,
+    msg_type: str,
+) -> tuple[bytes | None, str]:
+    return _fetch_feishu_resource_recording_meta(runtime_ctx, message_id, raw_content, msg_type)
+
+
+def _format_unfetched_image_placeholder(_obj: Mapping[str, Any]) -> str:
+    from xcsoa_runtime.personal_solo_ux_residuals_v1064 import describe_image_fetch_failure
+
+    meta = getattr(_LAST_RESOURCE_FETCH_META, "info", None)
+    _LAST_RESOURCE_FETCH_META.info = None
+    if isinstance(meta, tuple) and len(meta) == 2:
+        return describe_image_fetch_failure(int(meta[0]), bool(meta[1]))
+    return "[用户发送了图片附件]"
 
 
 def _format_card_inbound_fallback(obj: Mapping[str, Any]) -> str:
@@ -644,7 +716,7 @@ def _parse_inbound_content(
     parsers: dict[str, Callable[[Mapping[str, Any]], str]] = {
         "text": lambda d: str(d.get("text") or "").strip(),
         "post": _extract_post_rich_text,
-        "image": lambda _: "[用户发送了图片附件]",
+        "image": _format_unfetched_image_placeholder,
         "file": lambda d: f"[用户发送了文件：{str(d.get('file_name') or '未命名文件')[:64]}]",
         "audio": lambda _: "[用户发送了语音消息]",
         "media": lambda _: "[用户发送了媒体附件]",

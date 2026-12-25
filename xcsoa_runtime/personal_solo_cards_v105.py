@@ -507,6 +507,7 @@ def build_personal_batch_cancel_confirm_card(
     abort_val = {"kind": PERSONAL_REMINDER_CARD_KIND, "sub_action": "batch_abort", "todo_ids": todo_ids, "remote_calendar_event_refs": clean_refs, "owner_open_id": owner_open_id}
     card: dict[str, Any] = {
         "schema": "2.0",
+        "config": {"update_multi": True},
         "header": {"template": "orange", "title": {"tag": "plain_text", "content": f"小乌龟批量关闭提醒确认（共 {total_cnt} 项）"[:60]}},
         "body": {
             "elements": [
@@ -531,6 +532,9 @@ def _apply_batch_disarm_callback(
     load_todos_fn: Any,
     write_todos_fn: Any,
 ) -> dict[str, Any]:
+    from xcsoa_runtime.personal_solo_steward_and_tools import sync_personal_todos_to_iphone_ics_0600
+    from xcsoa_runtime.personal_solo_ux_residuals_v1064 import disarm_personal_todo_item_in_place
+
     sub = str(val.get("sub_action") or "").strip().lower()
     raw_ids = val.get("todo_ids")
     target_set = {str(x).strip() for x in (raw_ids if isinstance(raw_ids, list) else ()) if str(x).strip()}
@@ -538,13 +542,10 @@ def _apply_batch_disarm_callback(
         patch = build_greyed_out_patch_card(original_title="已暂不关闭个人提醒", chosen_label="保持现有提醒不变", now_ms=_now_ms(), template="grey")
         return {"status": "ABORTED", "card_patch": patch, "toast": {"type": "info", "content": "已保留现有提醒"}}
     items = load_todos_fn(data_root)
-    closed = 0
-    for it in items:
-        if str(it.get("id") or "").strip() in target_set and str(it.get("status") or "").upper() != "CANCELLED":
-            it["status"] = "CANCELLED"
-            closed += 1
+    closed = sum(int(disarm_personal_todo_item_in_place(it, target_set)) for it in items)
     if closed:
         write_todos_fn(data_root, items)
+        sync_personal_todos_to_iphone_ics_0600(data_root, items)
     rem_refs = _normalize_personal_remote_cal_refs(val.get("remote_calendar_event_refs"))
     total_closed = closed + len(rem_refs)
     summary = f"已全部关闭 {total_closed} 项个人提醒与飞书日程"

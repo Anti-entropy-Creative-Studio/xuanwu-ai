@@ -19,6 +19,7 @@ OWNER_VAULT_ID = "owner"
 ALLOWED_CHAT_TYPES: frozenset[str] = frozenset({"p2p"})
 ALLOWED_CALLBACK_EVENTS: frozenset[str] = frozenset({
     "im.message.receive_v1",
+    "im.message.recalled_v1",
     "card.action.trigger",
 })
 
@@ -92,14 +93,40 @@ class PersonalSoloAuthAdapter:
         self.owner_open_id = clean
         return self.owner_open_id
 
-    def authorize_event(self, *, event_type: str, chat_type: str, sender_open_id: str) -> dict[str, Any]:
+    def _authorize_recall_or_sender(
+        self,
+        event_type: str,
+        sender_open_id: str,
+        chat_id: str,
+        bound_chat_id: str,
+    ) -> str:
+        if event_type == "im.message.recalled_v1":
+            cid = str(chat_id or "").strip()
+            bound = str(bound_chat_id or "").strip()
+            if not cid or (bound and cid != bound):
+                return "RECALL_CHAT_NOT_OWNER_SESSION"
+            return ""
+        sender = str(sender_open_id or "").strip()
+        if self.owner_open_id and sender != self.owner_open_id:
+            return "SENDER_NOT_OWNER"
+        return ""
+
+    def authorize_event(
+        self,
+        *,
+        event_type: str,
+        chat_type: str = "p2p",
+        sender_open_id: str = "",
+        chat_id: str = "",
+        bound_chat_id: str = "",
+    ) -> dict[str, Any]:
         if event_type not in ALLOWED_CALLBACK_EVENTS:
             return {"allowed": False, "reason": "EVENT_TYPE_NOT_ALLOWED", "vault_id": OWNER_VAULT_ID}
         if event_type == "im.message.receive_v1" and chat_type not in ALLOWED_CHAT_TYPES:
             return {"allowed": False, "reason": "PERSONAL_SOLO_P2P_ONLY", "vault_id": OWNER_VAULT_ID}
-        sender = str(sender_open_id or "").strip()
-        if self.owner_open_id and sender != self.owner_open_id:
-            return {"allowed": False, "reason": "SENDER_NOT_OWNER", "vault_id": OWNER_VAULT_ID}
+        deny_reason = self._authorize_recall_or_sender(event_type, sender_open_id, chat_id, bound_chat_id)
+        if deny_reason:
+            return {"allowed": False, "reason": deny_reason, "vault_id": OWNER_VAULT_ID}
         return {
             "allowed": True,
             "reason": "OWNER_AUTHORIZED",

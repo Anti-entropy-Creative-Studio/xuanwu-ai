@@ -1,7 +1,14 @@
-# 玄武 AI 个人版 (Xuanwu AI Personal Solo `v1.0.6.3-personal-solo` · Apache-2.0)
+# 玄武 AI 个人版 (Xuanwu AI Personal Solo `v1.0.6.4-personal-solo` · Apache-2.0)
 
 本地优先、零写锁、单主理人专享的个人 AI 认知、情境主动管家与飞书私聊工作台。  
 Local-first, zero-write-lock, single-owner personal AI workbench with contextual proactive steward and Feishu P2P bot integration.
+
+## v1.0.6.4 内测残余缺陷断根、撤回反应与个人飞书日历提醒清除闭环 / What's New in v1.0.6.4
+
+- **纯环境变量国际版 Lark / Linux 部署补齐与纯文本模型本地文字识别（`WP-SOLO-01`）**：`load_daemon_runtime_context` 补齐 `XUANWU_FEISHU_APP_ID` 与双模参数环境变量回退，细分 `im:resource` `403` 权限引导与受控本地 CLI 文字识别回退；入站 `sk-*` 明文密钥在落盘与上云前自动遮蔽。
+- **长期记忆指令必返可撤销确认卡与撤回消息 3 秒分界反应（`WP-SOLO-02` / `WP-SOLO-03`）**：当轮含 `memory_receipt` 等结构化回执时贴表情绝不吞没正式确认卡；接入 `im.message.recalled_v1`，3 秒内打错字秒撤零打扰、超 3 秒首次撤回点 `EYES` 表情并轻松回应，被撤回内容同步从上下文、附件缓存、引用查询与夜间做梦扫描集中实时吊销。
+- **自适应惰性思考状态卡、空壳富文本硬阻断与送达后再记高光（`WP-SOLO-04` / `WP-SOLO-05`）**：短寒暄零预发闪卡、工具链第 1 步懒加载补挂状态卡；空壳 `post` 整理请求在宿主层直接拦截绝不误总结历史闲聊；飞书送达确认后才写入 `highlights.jsonl`；钥匙串写后读回指纹锁与 `DEGRADED_OUTBOUND_BLOCKED` 真实心跳状态防假绿灯。
+- **个人提醒与飞书多日历桶孤儿日程端到端清除（`WP-SOLO-06`）**：覆盖 `OPEN / ARMED / PENDING_CONFIRM` 全活跃态提醒与飞书云端全量日历桶，移除二次错种重签，按云端 `DELETE` 真实成功条数生成诚实补丁卡回执。
 
 ## v1.0.5 「小乌龟」人设、多声部 Schema 2.0 交互卡片与回调全闭环 / What's New in v1.0.5
 

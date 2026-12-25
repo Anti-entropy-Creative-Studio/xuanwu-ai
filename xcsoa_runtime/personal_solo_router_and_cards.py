@@ -1629,9 +1629,12 @@ def _registry_pref_handler(*, data_root: Path | str, action_val: Mapping[str, An
     )
 
 
+_ACTIVE_PERSONAL_REMINDER_STATES: frozenset[str] = frozenset({"OPEN", "ARMED", "PENDING_CONFIRM"})
+
+
 def load_open_personal_reminders(data_root: Path | str) -> list[dict[str, Any]]:
     items = _load_merged_personal_todos(data_root)
-    return [dict(it) for it in items if str(it.get("status") or "OPEN").upper() == "OPEN"]
+    return [dict(it) for it in items if str(it.get("status") or "OPEN").strip().upper() in _ACTIVE_PERSONAL_REMINDER_STATES]
 
 
 def cancel_local_personal_reminder(data_root: Path | str, reminder_id: str) -> bool:

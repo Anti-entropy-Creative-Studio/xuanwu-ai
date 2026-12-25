@@ -293,10 +293,13 @@ class OnboardingStateManager:
         embedding_port: int = 11234,
     ) -> dict[str, Any]:
         self.paths.ensure_dirs()
-        if model_api_key:
-            self.credentials.set_secret("model_api_key", model_api_key)
-        if feishu_app_secret:
-            self.credentials.set_secret("feishu_app_secret", feishu_app_secret)
+        from xcsoa_runtime.personal_solo_ux_residuals_v1064 import (
+            compute_onboarding_config_fingerprint,
+            persist_and_verify_secret,
+        )
+
+        persist_and_verify_secret(self.credentials, "model_api_key", model_api_key)
+        persist_and_verify_secret(self.credentials, "feishu_app_secret", feishu_app_secret)
         preset_key, fast_m, deep_m = resolve_dual_model_names(
             preset,
             model_name=model_name,
@@ -322,6 +325,9 @@ class OnboardingStateManager:
             "single_device_notice": FEISHU_SINGLE_DEVICE_NOTICE,
             "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         }
+        eff_api = model_api_key or resolve_secret_with_env_fallback(self.credentials, "model_api_key")
+        eff_sec = feishu_app_secret or resolve_secret_with_env_fallback(self.credentials, "feishu_app_secret")
+        record["config_fingerprint"] = compute_onboarding_config_fingerprint(record, eff_api, eff_sec)
         _atomic_write_json(self.config_path(), record)
         return record
 
@@ -331,27 +337,27 @@ class OnboardingStateManager:
             return {}
         return json.loads(cp.read_text(encoding="utf-8"))
 
-    def run_four_step_selfcheck(
+    def _run_verified_four_step_probes(
         self,
-        *,
-        embedding_probe: Callable[[EmbeddingEndpointConfig], dict[str, Any]] | None = None,
-        model_probe: Callable[[str, str], dict[str, Any]] | None = None,
-        feishu_probe: Callable[[str, str], dict[str, Any]] | None = None,
+        cfg: Mapping[str, Any],
+        api_key: str,
+        app_secret: str,
+        embedding_probe: Callable[[EmbeddingEndpointConfig], dict[str, Any]] | None,
+        model_probe: Callable[[str, str], dict[str, Any]] | None,
+        feishu_probe: Callable[[str, str], dict[str, Any]] | None,
     ) -> dict[str, Any]:
-        cfg = self.load_config()
         step1 = self._check_storage_and_lock(cfg.get("feishu_app_id", ""))
         emb_cfg = resolve_embedding_config(
             edition="personal_solo",
             env={"XUANWU_EMBEDDING_PORT": str(cfg.get("embedding_port", 11234))},
         )
         step2 = (embedding_probe or (lambda c: check_embedding_health(config=c, expected_dim=EXPECTED_EMBEDDING_DIM)))(emb_cfg)
-        api_key = resolve_secret_with_env_fallback(self.credentials, "model_api_key")
         step3 = (model_probe or _default_model_probe)(cfg.get("model_base_url", ""), api_key)
-        app_secret = resolve_secret_with_env_fallback(self.credentials, "feishu_app_secret")
         step4 = self._check_feishu(cfg.get("feishu_app_id", ""), app_secret, feishu_probe)
         all_ok = bool(step1.get("ok") and step2.get("ok") and step3.get("ok") and step4.get("ok"))
         result = {
             "ok": all_ok,
+            "config_fingerprint": str(cfg.get("config_fingerprint") or ""),
             "steps": {
                 "1_paths_and_single_instance": step1,
                 "2_embedding_768d": step2,
@@ -363,6 +369,24 @@ class OnboardingStateManager:
         if all_ok:
             _atomic_write_json(self.completed_path(), result)
         return result
+
+    def run_four_step_selfcheck(
+        self,
+        *,
+        embedding_probe: Callable[[EmbeddingEndpointConfig], dict[str, Any]] | None = None,
+        model_probe: Callable[[str, str], dict[str, Any]] | None = None,
+        feishu_probe: Callable[[str, str], dict[str, Any]] | None = None,
+        expected_fingerprint: str = "",
+    ) -> dict[str, Any]:
+        from xcsoa_runtime.personal_solo_ux_residuals_v1064 import verify_selfcheck_config_fingerprint
+
+        cfg = self.load_config()
+        api_key = resolve_secret_with_env_fallback(self.credentials, "model_api_key")
+        app_secret = resolve_secret_with_env_fallback(self.credentials, "feishu_app_secret")
+        mismatch = verify_selfcheck_config_fingerprint(cfg, api_key, app_secret, expected_fingerprint)
+        if mismatch is not None:
+            return mismatch
+        return self._run_verified_four_step_probes(cfg, api_key, app_secret, embedding_probe, model_probe, feishu_probe)
 
     def _check_storage_and_lock(self, feishu_app_id: str) -> dict[str, Any]:
         dirs = self.paths.ensure_dirs()
